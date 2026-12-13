@@ -1,40 +1,29 @@
 import 'package:flutter/material.dart';
-
 import '../models/habit.dart';
 import '../state/habit_store.dart';
 import 'add_habit_screen.dart';
 
-const _weekdayNames = [
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday',
-  'Sunday',
-];
-
-const _monthNames = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-];
-
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   final HabitStore store;
   const HomeScreen({super.key, required this.store});
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
 
-  Future<void> _openAdd(BuildContext context) {
-    return Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => AddHabitScreen(store: store)),
-    );
-  }
-
-  Future<bool> _confirmDelete(BuildContext context, Habit h) async {
-    final ok = await showDialog<bool>(
+class _HomeScreenState extends State<HomeScreen> {
+  bool _all = false;
+  HabitStore get store => widget.store;
+  Future<void> _open([Habit? habit]) => Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => AddHabitScreen(store: store, habit: habit),
+    ),
+  );
+  Future<void> _delete(Habit habit) async {
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete habit?'),
-        content: Text('"${h.name}" and its history will be removed.'),
+        content: Text('"${habit.name}" and its history will be removed.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -47,132 +36,144 @@ class HomeScreen extends StatelessWidget {
         ],
       ),
     );
-    return ok ?? false;
+    if (confirmed != true || !mounted) return;
+    try {
+      await store.remove(habit);
+    } catch (_) {
+      if (mounted) _message('Could not delete this habit. Please try again.');
+    }
+  }
+
+  void _message(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  Future<void> _toggle(Habit habit, DateTime day) async {
+    try {
+      await store.toggle(habit, day);
+    } catch (_) {
+      if (mounted) _message('Could not update this habit. Please try again.');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final list = store.habitsFor(now);
-    final doneCount = list.where((h) => store.isDone(h.id!, now)).length;
-    final scheme = Theme.of(context).colorScheme;
-    final dateText =
-        '${_weekdayNames[now.weekday - 1]}, ${_monthNames[now.month - 1]} ${now.day}';
-
+    final now = store.clock();
+    final today = store.habitsFor(now);
+    final list = _all ? store.habits : today;
+    final done = today.where((h) => store.isDone(h.id!, now)).length;
     return Scaffold(
-      appBar: AppBar(title: const Text('Today')),
+      appBar: AppBar(title: const Text('Trackr')),
       floatingActionButton: FloatingActionButton(
-        onPressed: () => _openAdd(context),
+        onPressed: () => _open(),
         tooltip: 'Add habit',
         child: const Icon(Icons.add),
       ),
       body: store.loading
           ? const Center(child: CircularProgressIndicator())
-          : store.habits.isEmpty
-              ? const _EmptyState()
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-                  children: [
-                    Text(dateText, style: Theme.of(context).textTheme.titleMedium),
-                    const SizedBox(height: 12),
-                    Card(
-                      color: scheme.primaryContainer,
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('$doneCount of ${list.length} done'),
-                            const SizedBox(height: 8),
-                            LinearProgressIndicator(
-                              value: list.isEmpty ? 0 : doneCount / list.length,
-                            ),
-                          ],
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+              children: [
+                Text(
+                  MaterialLocalizations.of(context).formatFullDate(now),
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                Card(
+                  color: Theme.of(context).colorScheme.primaryContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('$done of ${today.length} done today'),
+                        const SizedBox(height: 8),
+                        LinearProgressIndicator(
+                          value: today.isEmpty ? 0 : done / today.length,
                         ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Today')),
+                    ButtonSegment(value: true, label: Text('All habits')),
+                  ],
+                  selected: {_all},
+                  onSelectionChanged: (values) =>
+                      setState(() => _all = values.single),
+                ),
+                const SizedBox(height: 16),
+                if (list.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      children: [
+                        const Icon(Icons.track_changes, size: 56),
+                        const SizedBox(height: 12),
+                        Text(
+                          store.habits.isEmpty
+                              ? 'Start your first habit'
+                              : 'No habits scheduled for today.',
+                        ),
+                        if (store.habits.isEmpty)
+                          const Text('Tap the plus button to add one.'),
+                      ],
+                    ),
+                  ),
+                for (final h in list)
+                  Card(
+                    child: ListTile(
+                      onTap: () => _open(h),
+                      leading: IconButton(
+                        tooltip: h.isScheduled(now)
+                            ? 'Toggle completion'
+                            : 'Not scheduled today',
+                        onPressed: h.isScheduled(now) && !store.isBusy(h.id!)
+                            ? () => _toggle(h, now)
+                            : null,
+                        icon: Icon(
+                          store.isDone(h.id!, now)
+                              ? Icons.check_circle
+                              : Icons.radio_button_unchecked,
+                          color: h.color,
+                        ),
+                      ),
+                      title: Text(
+                        h.name,
+                        style: TextStyle(
+                          decoration: store.isDone(h.id!, now)
+                              ? TextDecoration.lineThrough
+                              : null,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'Streak: ${store.streak(h)} days${h.isScheduled(now) ? '' : ' · Not today'}',
+                      ),
+                      trailing: PopupMenuButton<String>(
+                        tooltip: 'Habit options',
+                        onSelected: (value) {
+                          if (value == 'edit') {
+                            _open(h);
+                          } else {
+                            _delete(h);
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          const PopupMenuItem(
+                            value: 'edit',
+                            child: Text('Edit'),
+                          ),
+                          const PopupMenuItem(
+                            value: 'delete',
+                            child: Text('Delete'),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    if (list.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Center(
-                          child: Text('No habits scheduled for today.'),
-                        ),
-                      ),
-                    for (final h in list)
-                      Dismissible(
-                        key: ValueKey(h.id),
-                        direction: DismissDirection.endToStart,
-                        confirmDismiss: (_) => _confirmDelete(context, h),
-                        onDismissed: (_) => store.remove(h),
-                        background: Container(
-                          color: scheme.errorContainer,
-                          alignment: Alignment.centerRight,
-                          padding: const EdgeInsets.only(right: 20),
-                          child: Icon(Icons.delete, color: scheme.onErrorContainer),
-                        ),
-                        child: _HabitTile(store: store, habit: h, day: now),
-                      ),
-                  ],
-                ),
-    );
-  }
-}
-
-class _HabitTile extends StatelessWidget {
-  final HabitStore store;
-  final Habit habit;
-  final DateTime day;
-  const _HabitTile({
-    required this.store,
-    required this.habit,
-    required this.day,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final done = store.isDone(habit.id!, day);
-    final streak = store.streak(habit);
-    return ListTile(
-      onTap: () => store.toggle(habit, day),
-      leading: Icon(
-        done ? Icons.check_circle : Icons.radio_button_unchecked,
-        color: habit.color,
-        size: 28,
-      ),
-      title: Text(
-        habit.name,
-        style: TextStyle(
-          decoration: done ? TextDecoration.lineThrough : null,
-        ),
-      ),
-      subtitle: Text(streak == 1 ? 'Streak: 1 day' : 'Streak: $streak days'),
-    );
-  }
-}
-
-class _EmptyState extends StatelessWidget {
-  const _EmptyState();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Center(
-      child: Padding(
-        padding: EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.track_changes, size: 56),
-            SizedBox(height: 12),
-            Text('Start your first habit', style: TextStyle(fontSize: 18)),
-            SizedBox(height: 4),
-            Text(
-              'Tap the plus button to add one.',
-              textAlign: TextAlign.center,
+                  ),
+              ],
             ),
-          ],
-        ),
-      ),
     );
   }
 }

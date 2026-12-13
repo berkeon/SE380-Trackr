@@ -18,71 +18,75 @@ class StatsScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(title: const Text('This week')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: _StatCard(
-                  label: 'Best streak',
-                  value: '${store.bestStreak} days',
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _StatCard(label: 'Completion', value: '$percent%'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-          const Text('Habits done per day'),
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 170,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
+      body: store.loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(16),
               children: [
-                for (var i = 0; i < 7; i++)
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          Text('${counts[i]}'),
-                          const SizedBox(height: 4),
-                          Container(
-                            height: counts[i] == 0 ? 4 : 100 * counts[i] / maxCount,
-                            decoration: BoxDecoration(
-                              color: counts[i] == 0
-                                  ? scheme.surfaceContainerHighest
-                                  : scheme.primary,
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(_dayLetters[i]),
-                        ],
+                Row(
+                  children: [
+                    Expanded(
+                      child: _StatCard(
+                        label: 'Best streak',
+                        value: '${store.bestStreak} days',
                       ),
                     ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _StatCard(label: 'Completion', value: '$percent%'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 24),
+                const Text('Habits done per day'),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 170,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (var i = 0; i < 7; i++)
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                Text('${counts[i]}'),
+                                const SizedBox(height: 4),
+                                Container(
+                                  height: counts[i] == 0
+                                      ? 4
+                                      : 100 * counts[i] / maxCount,
+                                  decoration: BoxDecoration(
+                                    color: counts[i] == 0
+                                        ? scheme.surfaceContainerHighest
+                                        : scheme.primary,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(_dayLetters[i]),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 24),
+                const Text('Streaks'),
+                const SizedBox(height: 8),
+                if (store.habits.isEmpty) const Text('No habits yet.'),
+                for (final h in store.habits)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: CircleAvatar(radius: 8, backgroundColor: h.color),
+                    title: Text(h.name),
+                    trailing: Text('${store.streak(h)} days'),
                   ),
               ],
             ),
-          ),
-          const SizedBox(height: 24),
-          const Text('Streaks'),
-          const SizedBox(height: 8),
-          if (store.habits.isEmpty) const Text('No habits yet.'),
-          for (final h in store.habits)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: CircleAvatar(radius: 8, backgroundColor: h.color),
-              title: Text(h.name),
-              trailing: Text('${store.streak(h)} days'),
-            ),
-        ],
-      ),
     );
   }
 }

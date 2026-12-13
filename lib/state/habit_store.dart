@@ -1,111 +1,186 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
-
+import '../data/habit_repository.dart';
 import '../db/habit_db.dart';
 import '../models/habit.dart';
+import '../models/habit_data.dart';
+import '../services/habit_statistics.dart';
+import '../services/reminder_service.dart';
 
 class HabitStore extends ChangeNotifier {
-  final HabitDb _db = HabitDb.instance;
-
-  List<Habit> habits = [];
-  Map<int, Set<String>> _done = {};
+  final HabitRepository repository;
+  final DateTime Function() clock;
+  final ReminderService? reminders;
+  StreamSubscription<HabitData>? _subscription;
+  bool _disposed = false;
   bool loading = true;
-
+  String? error;
+  String? reminderError;
+  HabitData _data = const HabitData([], {});
+  final Set<String> _busy = {};
+  HabitStore({
+    HabitRepository? repository,
+    DateTime Function()? clock,
+    this.reminders,
+  }) : repository = repository ?? HabitDb(),
+       clock = clock ?? DateTime.now {
+    reminders?.claim(this);
+  }
+  List<Habit> get habits => List.unmodifiable(_data.habits);
+  bool get pendingWrites => _data.pendingWrites;
+  bool get fromCache => _data.fromCache;
+  bool isBusy(String id) => _busy.contains(id);
   static DateTime dayOnly(DateTime d) => DateTime(d.year, d.month, d.day);
-
-  static String key(DateTime d) =>
-      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  static String key(DateTime d) => dateKey(d);
+  HabitStatistics get _stats =>
+      HabitStatistics(habits, _data.completions, clock());
 
   Future<void> load() async {
-    habits = await _db.getHabits();
-    _done = await _db.getCompletions();
-    loading = false;
-    notifyListeners();
-  }
-
-  Future<void> add(String name, int colorIndex, int days) async {
-    await _db.insertHabit(
-      Habit(name: name, colorIndex: colorIndex, days: days),
+    await _subscription?.cancel();
+    if (_disposed) return;
+    loading = true;
+    error = null;
+    _notify();
+    _subscription = repository.watch().listen(
+      (data) {
+        if (_disposed) return;
+        _data = data;
+        loading = false;
+        error = null;
+        _notify();
+        refreshReminders();
+      },
+      onError: (Object e) {
+        if (_disposed) return;
+        loading = false;
+        error =
+            'Could not load or sync your habits. Check your connection and try again.';
+        _notify();
+      },
     );
-    await load();
   }
 
-  Future<void> remove(Habit h) async {
-    await _db.deleteHabit(h.id!);
-    await load();
-  }
-
-  bool isDone(int habitId, DateTime d) =>
-      _done[habitId]?.contains(key(d)) ?? false;
-
-  Future<void> toggle(Habit h, DateTime d) async {
-    final nowDone = !isDone(h.id!, d);
-    await _db.setDone(h.id!, key(d), nowDone);
-    final set = _done.putIfAbsent(h.id!, () => <String>{});
-    if (nowDone) {
-      set.add(key(d));
-    } else {
-      set.remove(key(d));
+  Future<void> save({
+    Habit? existing,
+    required String name,
+    required int colorIndex,
+    required int days,
+    required int? reminderMinutes,
+  }) async {
+    if (name.trim().isEmpty ||
+        name.trim().length > 100 ||
+        days < 1 ||
+        days > 127 ||
+        colorIndex < 0 ||
+        colorIndex >= Habit.palette.length ||
+        (reminderMinutes != null &&
+            (reminderMinutes < 0 || reminderMinutes > 1439))) {
+      throw ArgumentError('Invalid habit');
     }
-    notifyListeners();
+    final now = clock();
+    final habit = existing == null
+        ? Habit(
+            id: Habit.newId(),
+            name: name.trim(),
+            colorIndex: colorIndex,
+            days: days,
+            createdOn: key(now),
+            reminderMinutes: reminderMinutes,
+            schedules: {key(now): days},
+          )
+        : existing.edited(
+            name: name.trim(),
+            colorIndex: colorIndex,
+            days: days,
+            reminderMinutes: reminderMinutes,
+            now: now,
+          );
+    await repository.save(habit, creating: existing == null);
   }
 
-  List<Habit> habitsFor(DateTime d) =>
-      habits.where((h) => h.isScheduled(d)).toList();
-
-  /// Consecutive scheduled days completed, counting back from today.
-  /// Today not being done yet does not break the streak.
-  int streak(Habit h) {
-    final today = dayOnly(DateTime.now());
-    var count = 0;
-    for (var i = 0; i < 400; i++) {
-      final d = DateTime(today.year, today.month, today.day - i);
-      if (!h.isScheduled(d)) continue;
-      if (isDone(h.id!, d)) {
-        count++;
-      } else if (i == 0) {
-        continue;
+  Future<void> remove(Habit habit) =>
+      _mutate(habit.id!, () => repository.remove(habit.id!));
+  bool isDone(String id, DateTime day) =>
+      _data.completions[id]?.contains(key(day)) ?? false;
+  Future<void> toggle(Habit habit, DateTime day) async {
+    if (!habit.isScheduled(day) || dayOnly(day).isAfter(dayOnly(clock()))) {
+      return;
+    }
+    await _mutate(habit.id!, () async {
+      final done = !isDone(habit.id!, day);
+      await repository.setDone(habit.id!, key(day), done);
+      // Keep rapid taps deterministic before the next repository snapshot.
+      if (_disposed) return;
+      final dates = _data.completions.putIfAbsent(habit.id!, () => {});
+      if (done) {
+        dates.add(key(day));
       } else {
-        break;
+        dates.remove(key(day));
       }
-    }
-    return count;
+    });
   }
 
-  int get bestStreak {
-    var best = 0;
-    for (final h in habits) {
-      final s = streak(h);
-      if (s > best) best = s;
+  Future<void> _mutate(String id, Future<void> Function() action) async {
+    if (!_busy.add(id)) return;
+    _notify();
+    try {
+      await action();
+    } finally {
+      _busy.remove(id);
+      _notify();
     }
-    return best;
   }
 
-  /// Monday to Sunday of the current week.
-  List<DateTime> get weekDays {
-    final today = dayOnly(DateTime.now());
-    final monday =
-        DateTime(today.year, today.month, today.day - (today.weekday - 1));
-    return List.generate(
-      7,
-      (i) => DateTime(monday.year, monday.month, monday.day + i),
+  List<Habit> habitsFor(DateTime day) =>
+      habits.where((h) => h.isScheduled(day)).toList();
+  int streak(Habit habit) => _stats.streak(habit);
+  int get bestStreak => _stats.bestStreak;
+  List<DateTime> get weekDays => _stats.weekDays;
+  int doneOn(DateTime day) => _stats.doneOn(day);
+  double get weekCompletion => _stats.weekCompletion;
+  void refreshDate() {
+    _notify();
+    refreshReminders();
+  }
+
+  void refreshReminders() {
+    final service = reminders;
+    if (service == null || _disposed) return;
+    unawaited(
+      service
+          .sync(this, _data)
+          .then((_) {
+            if (reminderError != null) {
+              reminderError = null;
+              _notify();
+            }
+          })
+          .catchError((Object _) {
+            reminderError =
+                'Reminders could not be scheduled. Check notification permissions and retry.';
+            _notify();
+          }),
     );
   }
 
-  int doneOn(DateTime d) =>
-      habits.where((h) => h.isScheduled(d) && isDone(h.id!, d)).length;
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
 
-  /// Share of scheduled habit slots completed so far this week (0..1).
-  double get weekCompletion {
-    final today = dayOnly(DateTime.now());
-    var scheduled = 0;
-    var done = 0;
-    for (final d in weekDays) {
-      if (d.isAfter(today)) continue;
-      for (final h in habitsFor(d)) {
-        scheduled++;
-        if (isDone(h.id!, d)) done++;
-      }
+  @override
+  void dispose() {
+    _disposed = true;
+    unawaited(_close());
+    super.dispose();
+  }
+
+  Future<void> _close() async {
+    await _subscription?.cancel();
+    try {
+      await reminders?.clear(this);
+    } catch (_) {
+      /* Next owner reconciles reminders. */
     }
-    return scheduled == 0 ? 0 : done / scheduled;
+    await repository.dispose();
   }
 }

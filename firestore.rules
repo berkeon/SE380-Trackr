@@ -1,0 +1,53 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owns(uid) { return request.auth != null && request.auth.uid == uid; }
+    function validDate(value) {
+      return value is string && value.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+    function validHabit(d) {
+      return d.keys().hasAll(['name', 'color', 'days', 'createdOn', 'reminderMinutes', 'schedules', 'scheduleOn', 'completions', 'completionOn'])
+        && d.keys().hasOnly(['name', 'color', 'days', 'createdOn', 'reminderMinutes', 'schedules', 'scheduleOn', 'completions', 'completionOn'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 100
+        && d.color is int && d.color >= 0 && d.color < 5
+        && d.days is int && d.days >= 1 && d.days <= 127
+        && validDate(d.createdOn)
+        && (d.reminderMinutes == null || (d.reminderMinutes is int && d.reminderMinutes >= 0 && d.reminderMinutes < 1440))
+        && d.schedules is map && d.schedules.size() >= 1 && d.schedules.size() <= 10000
+        && validDate(d.scheduleOn) && d.scheduleOn >= d.createdOn
+        && d.schedules[d.scheduleOn] == d.days
+        && (d.completionOn == null || validDate(d.completionOn))
+        && d.completions is map && d.completions.size() <= 10000;
+    }
+    function validScheduleEdit(next, old) {
+      let keys = next.schedules.diff(old.schedules).affectedKeys();
+      return keys.size() == 0 || (keys.size() == 1
+        && next.schedules.keys().hasAll(old.schedules.keys())
+        && keys.hasOnly([next.scheduleOn]));
+    }
+    function validCompletionEdit(next, old) {
+      let keys = next.completions.diff(old.completions).affectedKeys();
+      return keys.size() <= 1 && validDate(next.completionOn) && next.completionOn >= next.createdOn
+        && keys.hasOnly([next.completionOn])
+        && (!next.completions.keys().hasAny([next.completionOn]) || next.completions[next.completionOn] == true);
+    }
+    match /users/{uid}/habits/{habitId} {
+      allow read: if owns(uid);
+      allow create: if owns(uid) && validHabit(request.resource.data)
+        && request.resource.data.completions.size() == 0
+        && request.resource.data.completionOn == null
+        && request.resource.data.schedules.keys().hasOnly([request.resource.data.createdOn])
+        && request.resource.data.schedules[request.resource.data.createdOn] == request.resource.data.days;
+      allow update: if owns(uid) && validHabit(request.resource.data)
+        && request.resource.data.createdOn == resource.data.createdOn
+        && ((request.resource.data.diff(resource.data).affectedKeys().hasOnly(['completions', 'completionOn'])
+            && validCompletionEdit(request.resource.data, resource.data))
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'color', 'days', 'reminderMinutes', 'schedules', 'scheduleOn'])
+            && validScheduleEdit(request.resource.data, resource.data)));
+      allow delete: if owns(uid);
+    }
+    // Everything else, including unscoped queries and user profile documents,
+    // is denied. Passwords are handled only by Firebase Authentication.
+    match /{document=**} { allow read, write: if false; }
+  }
+}
