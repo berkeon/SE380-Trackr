@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../models/habit.dart';
 import '../state/habit_store.dart';
+import '../widgets/messages.dart';
 
+/// The form for a new habit. If [habit] is given, it edits that habit.
 class AddHabitScreen extends StatefulWidget {
   final HabitStore store;
   final Habit? habit;
@@ -13,23 +15,25 @@ class AddHabitScreen extends StatefulWidget {
 class _AddHabitScreenState extends State<AddHabitScreen> {
   static const _dayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _name;
-  late final Set<int> _days;
-  late int _color;
-  TimeOfDay? _time;
+  final _name = TextEditingController();
+  Set<int> _weekdays = {}; // 1 = Monday ... 7 = Sunday
+  int _color = 0;
+  TimeOfDay? _time; // Null: no reminder.
   bool _saving = false;
-  bool _permissionPending = false;
+  bool _askingPermission = false;
+
+  /// Fills the form: with the habit's values, or with the defaults.
   @override
   void initState() {
     super.initState();
-    final h = widget.habit;
-    _name = TextEditingController(text: h?.name ?? '');
-    _days = {
-      for (var i = 0; i < 7; i++)
-        if ((h?.days ?? 127) & (1 << i) != 0) i,
+    final habit = widget.habit;
+    _name.text = habit?.name ?? '';
+    _color = habit?.colorIndex ?? 0;
+    _weekdays = {
+      for (var weekday = 1; weekday <= 7; weekday++)
+        if (hasWeekday(habit?.days ?? everyDay, weekday)) weekday,
     };
-    _color = h?.colorIndex ?? 0;
-    final minutes = h?.reminderMinutes;
+    final minutes = habit?.reminderMinutes;
     if (minutes != null) {
       _time = TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60);
     }
@@ -41,175 +45,182 @@ class _AddHabitScreenState extends State<AddHabitScreen> {
     super.dispose();
   }
 
-  void _message(String message) => ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(message)));
-  Future<void> _enableReminder(bool enabled) async {
-    if (!enabled) {
+  // ---- What the buttons do ----
+
+  Future<void> _pickTime(TimeOfDay initial) async {
+    final time = await showTimePicker(context: context, initialTime: initial);
+    if (mounted && time != null) setState(() => _time = time);
+  }
+
+  /// Switching the reminder on asks for permission first, then for the time.
+  Future<void> _switchReminder(bool on) async {
+    if (!on) {
       setState(() => _time = null);
       return;
     }
-    setState(() => _permissionPending = true);
+    setState(() => _askingPermission = true);
     try {
       final allowed =
           await widget.store.reminders?.requestPermission() ?? false;
       if (!mounted) return;
-      if (!allowed) {
-        _message(
+      if (allowed) {
+        await _pickTime(const TimeOfDay(hour: 9, minute: 0));
+      } else {
+        showMessage(
+          context,
           'Allow notifications in Android settings to enable reminders.',
         );
-        return;
       }
-      final time = await showTimePicker(
-        context: context,
-        initialTime: const TimeOfDay(hour: 9, minute: 0),
-      );
-      if (mounted && time != null) setState(() => _time = time);
     } catch (_) {
-      if (mounted) _message('Could not enable reminders. Please try again.');
+      if (!mounted) return;
+      showMessage(context, 'Could not enable reminders. Please try again.');
     } finally {
-      if (mounted) setState(() => _permissionPending = false);
+      if (mounted) setState(() => _askingPermission = false);
     }
   }
 
   Future<void> _save() async {
     if (_saving || !_formKey.currentState!.validate()) return;
-    if (_days.isEmpty) {
-      _message('Pick at least one day');
+    if (_weekdays.isEmpty) {
+      showMessage(context, 'Pick at least one day');
       return;
     }
     setState(() => _saving = true);
+    final time = _time;
     try {
       await widget.store.save(
         existing: widget.habit,
         name: _name.text,
         colorIndex: _color,
-        days: _days.fold(0, (mask, d) => mask | (1 << d)),
-        reminderMinutes: _time == null
-            ? null
-            : _time!.hour * 60 + _time!.minute,
+        // Turns the chosen weekdays into one number, see hasWeekday.
+        days: _weekdays.fold(0, (days, w) => days | (1 << (w - 1))),
+        reminderMinutes: time == null ? null : time.hour * 60 + time.minute,
       );
       if (mounted) Navigator.pop(context);
     } catch (_) {
-      if (mounted) _message('Could not save this habit. Please try again.');
+      if (!mounted) return;
+      showMessage(context, 'Could not save this habit. Please try again.');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
+  // ---- What is on the screen ----
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(widget.habit == null ? 'New habit' : 'Edit habit'),
-    ),
-    body: AbsorbPointer(
-      absorbing: _saving,
-      child: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            TextFormField(
-              controller: _name,
-              maxLength: 100,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                labelText: 'Name',
-                hintText: 'Drink water',
-                border: OutlineInputBorder(),
-              ),
-              validator: (v) =>
-                  v == null || v.trim().isEmpty ? 'Enter a name' : null,
-            ),
-            const SizedBox(height: 16),
-            const Text('Repeat on'),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (var i = 0; i < 7; i++)
-                  FilterChip(
-                    label: Text(_dayLabels[i]),
-                    selected: _days.contains(i),
-                    onSelected: (on) => setState(() {
-                      if (on) {
-                        _days.add(i);
-                      } else {
-                        _days.remove(i);
-                      }
-                    }),
+  Widget build(BuildContext context) {
+    final editing = widget.habit != null;
+    return Scaffold(
+      appBar: AppBar(title: Text(editing ? 'Edit habit' : 'New habit')),
+      body: AbsorbPointer(
+        absorbing: _saving, // The form cannot be changed while saving.
+        child: Form(
+          key: _formKey,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              _nameField(),
+              const SizedBox(height: 16),
+              const Text('Repeat on'),
+              const SizedBox(height: 8),
+              _dayPicker(),
+              if (editing)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'Schedule changes apply from today. Earlier history is preserved.',
                   ),
-              ],
-            ),
-            if (widget.habit != null)
-              const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text(
-                  'Schedule changes apply from today. Earlier history is preserved.',
                 ),
-              ),
-            const SizedBox(height: 24),
-            const Text('Color'),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (var i = 0; i < Habit.palette.length; i++)
-                  Semantics(
-                    label: 'Color ${i + 1}',
-                    selected: _color == i,
-                    button: true,
-                    child: IconButton(
-                      onPressed: () => setState(() => _color = i),
-                      style: IconButton.styleFrom(
-                        backgroundColor: Habit.palette[i],
-                        foregroundColor: Colors.white,
-                      ),
-                      icon: Icon(
-                        _color == i ? Icons.check : Icons.circle_outlined,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Reminder'),
-              subtitle: Text(
-                _time == null
-                    ? 'Off'
-                    : 'Selected days at ${_time!.format(context)}',
-              ),
-              value: _time != null,
-              onChanged: _permissionPending ? null : _enableReminder,
-            ),
-            if (_time != null) ...[
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.schedule),
-                title: Text(_time!.format(context)),
-                trailing: const Icon(Icons.edit_outlined),
-                onTap: () async {
-                  final time = await showTimePicker(
-                    context: context,
-                    initialTime: _time!,
-                  );
-                  if (mounted && time != null) setState(() => _time = time);
-                },
-              ),
-              const Text(
-                'Android may delay reminders to save battery. Completed habits are skipped for today.',
+              const SizedBox(height: 24),
+              const Text('Color'),
+              const SizedBox(height: 8),
+              _colorPicker(),
+              const SizedBox(height: 16),
+              ..._reminderPicker(),
+              const SizedBox(height: 32),
+              FilledButton(
+                onPressed: _saving || _askingPermission ? null : _save,
+                child: Text(_saving ? 'Saving…' : 'Save habit'),
               ),
             ],
-            const SizedBox(height: 32),
-            FilledButton(
-              onPressed: _saving || _permissionPending ? null : _save,
-              child: Text(_saving ? 'Saving…' : 'Save habit'),
-            ),
-          ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _nameField() => TextFormField(
+    controller: _name,
+    maxLength: 100,
+    textCapitalization: TextCapitalization.sentences,
+    decoration: const InputDecoration(
+      labelText: 'Name',
+      hintText: 'Drink water',
+      border: OutlineInputBorder(),
     ),
+    validator: (text) =>
+        text == null || text.trim().isEmpty ? 'Enter a name' : null,
   );
+
+  Widget _dayPicker() => Wrap(
+    spacing: 8,
+    children: [
+      for (var weekday = 1; weekday <= 7; weekday++)
+        FilterChip(
+          label: Text(_dayLabels[weekday - 1]),
+          selected: _weekdays.contains(weekday),
+          onSelected: (on) => setState(() {
+            on ? _weekdays.add(weekday) : _weekdays.remove(weekday);
+          }),
+        ),
+    ],
+  );
+
+  Widget _colorPicker() => Wrap(
+    spacing: 8,
+    children: [
+      for (var i = 0; i < Habit.palette.length; i++)
+        Semantics(
+          label: 'Color ${i + 1}',
+          selected: _color == i,
+          button: true,
+          child: IconButton(
+            onPressed: () => setState(() => _color = i),
+            style: IconButton.styleFrom(
+              backgroundColor: Habit.palette[i],
+              foregroundColor: Colors.white,
+            ),
+            icon: Icon(_color == i ? Icons.check : Icons.circle_outlined),
+          ),
+        ),
+    ],
+  );
+
+  /// The switch, and under it the chosen time if the reminder is on.
+  List<Widget> _reminderPicker() {
+    final time = _time;
+    return [
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Reminder'),
+        subtitle: Text(
+          time == null ? 'Off' : 'Selected days at ${time.format(context)}',
+        ),
+        value: time != null,
+        onChanged: _askingPermission ? null : _switchReminder,
+      ),
+      if (time != null) ...[
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.schedule),
+          title: Text(time.format(context)),
+          trailing: const Icon(Icons.edit_outlined),
+          onTap: () => _pickTime(time),
+        ),
+        const Text(
+          'Android may delay reminders to save battery. Completed habits are skipped for today.',
+        ),
+      ],
+    ];
+  }
 }

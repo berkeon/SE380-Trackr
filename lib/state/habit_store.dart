@@ -7,17 +7,22 @@ import '../models/habit_data.dart';
 import '../services/habit_statistics.dart';
 import '../services/reminder_service.dart';
 
+/// The state shared by all screens. Screens read the habits from here and call
+/// save / toggle / remove; when something changes, notifyListeners() makes them
+/// draw again. The data itself is kept by the repository.
 class HabitStore extends ChangeNotifier {
   final HabitRepository repository;
-  final DateTime Function() clock;
+  final DateTime Function() clock; // Tests use a fixed date here.
   final ReminderService? reminders;
-  StreamSubscription<HabitData>? _subscription;
-  bool _disposed = false;
+
   bool loading = true;
   String? error;
   String? reminderError;
   HabitData _data = const HabitData([], {});
-  final Set<String> _busy = {};
+  final Set<String> _busy = {}; // Ids of habits that are being changed now.
+  StreamSubscription<HabitData>? _subscription;
+  bool _disposed = false;
+
   HabitStore({
     HabitRepository? repository,
     DateTime Function()? clock,
@@ -26,40 +31,50 @@ class HabitStore extends ChangeNotifier {
        clock = clock ?? DateTime.now {
     reminders?.claim(this);
   }
+
+  // ---- Reading ----
+
   List<Habit> get habits => List.unmodifiable(_data.habits);
   bool get pendingWrites => _data.pendingWrites;
   bool get fromCache => _data.fromCache;
   bool isBusy(String id) => _busy.contains(id);
-  static DateTime dayOnly(DateTime d) => DateTime(d.year, d.month, d.day);
-  static String key(DateTime d) => dateKey(d);
-  HabitStatistics get _stats =>
+  bool isDone(String id, DateTime day) =>
+      _data.completions[id]?.contains(dateKey(day)) ?? false;
+
+  /// Streaks, percentages and daily counts for the current data.
+  HabitStatistics get stats =>
       HabitStatistics(habits, _data.completions, clock());
 
+  /// Starts listening to the repository. Also used by the Retry button.
   Future<void> load() async {
     await _subscription?.cancel();
     if (_disposed) return;
     loading = true;
     error = null;
     _notify();
-    _subscription = repository.watch().listen(
-      (data) {
-        if (_disposed) return;
-        _data = data;
-        loading = false;
-        error = null;
-        _notify();
-        refreshReminders();
-      },
-      onError: (Object e) {
-        if (_disposed) return;
-        loading = false;
-        error =
-            'Could not load or sync your habits. Check your connection and try again.';
-        _notify();
-      },
-    );
+    _subscription = repository.watch().listen(_onData, onError: _onError);
   }
 
+  void _onData(HabitData data) {
+    if (_disposed) return;
+    _data = data;
+    loading = false;
+    error = null;
+    _notify();
+    refreshReminders();
+  }
+
+  void _onError(Object _) {
+    if (_disposed) return;
+    loading = false;
+    error =
+        'Could not load or sync your habits. Check your connection and try again.';
+    _notify();
+  }
+
+  // ---- Changing ----
+
+  /// Creates a new habit, or updates [existing] if it is given.
   Future<void> save({
     Habit? existing,
     required String name,
@@ -67,29 +82,30 @@ class HabitStore extends ChangeNotifier {
     required int days,
     required int? reminderMinutes,
   }) async {
-    if (name.trim().isEmpty ||
-        name.trim().length > 100 ||
-        days < 1 ||
-        days > 127 ||
-        colorIndex < 0 ||
-        colorIndex >= Habit.palette.length ||
-        (reminderMinutes != null &&
-            (reminderMinutes < 0 || reminderMinutes > 1439))) {
+    name = name.trim();
+    final validName = name.isNotEmpty && name.length <= 100;
+    final validDays = days >= 1 && days <= everyDay;
+    final validColor = colorIndex >= 0 && colorIndex < Habit.palette.length;
+    final validReminder =
+        reminderMinutes == null ||
+        (reminderMinutes >= 0 && reminderMinutes < 24 * 60);
+    if (!validName || !validDays || !validColor || !validReminder) {
       throw ArgumentError('Invalid habit');
     }
+
     final now = clock();
     final habit = existing == null
         ? Habit(
             id: Habit.newId(),
-            name: name.trim(),
+            name: name,
             colorIndex: colorIndex,
             days: days,
-            createdOn: key(now),
+            createdOn: dateKey(now),
             reminderMinutes: reminderMinutes,
-            schedules: {key(now): days},
+            schedules: {dateKey(now): days},
           )
         : existing.edited(
-            name: name.trim(),
+            name: name,
             colorIndex: colorIndex,
             days: days,
             reminderMinutes: reminderMinutes,
@@ -99,28 +115,25 @@ class HabitStore extends ChangeNotifier {
   }
 
   Future<void> remove(Habit habit) =>
-      _mutate(habit.id!, () => repository.remove(habit.id!));
-  bool isDone(String id, DateTime day) =>
-      _data.completions[id]?.contains(key(day)) ?? false;
+      _runOnce(habit.id!, () => repository.remove(habit.id!));
+
+  /// Marks the habit as done on [day], or takes the mark back.
   Future<void> toggle(Habit habit, DateTime day) async {
-    if (!habit.isScheduled(day) || dayOnly(day).isAfter(dayOnly(clock()))) {
-      return;
-    }
-    await _mutate(habit.id!, () async {
-      final done = !isDone(habit.id!, day);
-      await repository.setDone(habit.id!, key(day), done);
-      // Keep rapid taps deterministic before the next repository snapshot.
+    final inFuture = dayOnly(day).isAfter(dayOnly(clock()));
+    if (inFuture || !habit.isScheduled(day)) return;
+    final id = habit.id!;
+    await _runOnce(id, () async {
+      final done = !isDone(id, day);
+      await repository.setDone(id, dateKey(day), done);
       if (_disposed) return;
-      final dates = _data.completions.putIfAbsent(habit.id!, () => {});
-      if (done) {
-        dates.add(key(day));
-      } else {
-        dates.remove(key(day));
-      }
+      // Update our copy now, without waiting for the repository's next data.
+      final dates = _data.completions.putIfAbsent(id, () => {});
+      done ? dates.add(dateKey(day)) : dates.remove(dateKey(day));
     });
   }
 
-  Future<void> _mutate(String id, Future<void> Function() action) async {
+  /// Ignores a second tap on the same habit while the first is still running.
+  Future<void> _runOnce(String id, Future<void> Function() action) async {
     if (!_busy.add(id)) return;
     _notify();
     try {
@@ -131,36 +144,26 @@ class HabitStore extends ChangeNotifier {
     }
   }
 
-  List<Habit> habitsFor(DateTime day) =>
-      habits.where((h) => h.isScheduled(day)).toList();
-  int streak(Habit habit) => _stats.streak(habit);
-  int get bestStreak => _stats.bestStreak;
-  List<DateTime> get weekDays => _stats.weekDays;
-  int doneOn(DateTime day) => _stats.doneOn(day);
-  double get weekCompletion => _stats.weekCompletion;
+  // ---- Reminders and date ----
+
+  /// Called when a new day starts while the app is open.
   void refreshDate() {
     _notify();
     refreshReminders();
   }
 
-  void refreshReminders() {
+  Future<void> refreshReminders() async {
     final service = reminders;
     if (service == null || _disposed) return;
-    unawaited(
-      service
-          .sync(this, _data)
-          .then((_) {
-            if (reminderError != null) {
-              reminderError = null;
-              _notify();
-            }
-          })
-          .catchError((Object _) {
-            reminderError =
-                'Reminders could not be scheduled. Check notification permissions and retry.';
-            _notify();
-          }),
-    );
+    try {
+      await service.sync(this, _data);
+      if (reminderError == null) return;
+      reminderError = null;
+    } catch (_) {
+      reminderError =
+          'Reminders could not be scheduled. Check notification permissions and retry.';
+    }
+    _notify();
   }
 
   void _notify() {
@@ -179,7 +182,7 @@ class HabitStore extends ChangeNotifier {
     try {
       await reminders?.clear(this);
     } catch (_) {
-      /* Next owner reconciles reminders. */
+      // The next store schedules the reminders again anyway.
     }
     await repository.dispose();
   }

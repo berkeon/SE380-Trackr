@@ -4,49 +4,53 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
-import '../models/habit_data.dart';
 import '../models/habit.dart';
+import '../models/habit_data.dart';
 
+/// The next time a reminder for [weekday] should ring. If today's time has
+/// passed, or the habit is already done today, it is one week later.
 tz.TZDateTime nextReminderDate(
   tz.TZDateTime now,
   int weekday,
   int minutes, {
   required bool doneToday,
 }) {
-  var offset = (weekday - now.weekday + 7) % 7;
-  var next = tz.TZDateTime(
+  tz.TZDateTime inDays(int count) => tz.TZDateTime(
     now.location,
     now.year,
     now.month,
-    now.day + offset,
+    now.day + count,
     minutes ~/ 60,
     minutes % 60,
   );
-  if (!next.isAfter(now) || (offset == 0 && doneToday)) {
-    offset += 7;
-    next = tz.TZDateTime(
-      now.location,
-      now.year,
-      now.month,
-      now.day + offset,
-      minutes ~/ 60,
-      minutes % 60,
-    );
-  }
-  return next;
+  final daysLeft = (weekday - now.weekday + 7) % 7;
+  final next = inDays(daysLeft);
+  final skip = !next.isAfter(now) || (daysLeft == 0 && doneToday);
+  return skip ? inDays(daysLeft + 7) : next;
 }
 
+/// Schedules the phone's own notifications; no server is involved.
 class ReminderService {
   static final instance = ReminderService._();
   ReminderService._();
+
   final _plugin = FlutterLocalNotificationsPlugin();
   Future<void>? _initializing;
-  Future<void> _tail = Future.value();
-  Object? _owner;
 
-  Future<void> initialize() => _initializing ??= _initialize();
-  Future<void> _initialize() async {
-    if (defaultTargetPlatform != TargetPlatform.android) return;
+  /// The store whose reminders are on the phone. After the account changes, the
+  /// old store is not the owner any more and cannot schedule anything.
+  Object? _owner;
+  void claim(Object owner) => _owner = owner;
+
+  bool get _onAndroid => defaultTargetPlatform == TargetPlatform.android;
+  AndroidFlutterLocalNotificationsPlugin? get _android => _plugin
+      .resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin
+      >();
+
+  /// Prepares the plugin once, on first use.
+  Future<void> _initialize() => _initializing ??= _preparePlugin();
+  Future<void> _preparePlugin() async {
     tz_data.initializeTimeZones();
     await _plugin.initialize(
       const InitializationSettings(
@@ -56,94 +60,86 @@ class ReminderService {
   }
 
   Future<bool> requestPermission() async {
-    await initialize();
-    if (defaultTargetPlatform != TargetPlatform.android) return false;
-    return await _plugin
-            .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin
-            >()
-            ?.requestNotificationsPermission() ??
-        false;
-  }
-
-  void claim(Object owner) {
-    _owner = owner;
+    if (!_onAndroid) return false;
+    await _initialize();
+    return await _android?.requestNotificationsPermission() ?? false;
   }
 
   Future<void> resetAtStartup() {
     _owner = null;
-    return _serial(() async {
-      if (defaultTargetPlatform != TargetPlatform.android) return;
-      await initialize();
-      await _plugin.cancelAll();
-    });
+    return _inOrder(_cancelAll);
   }
 
-  Future<void> clear(Object owner) {
-    if (!identical(_owner, owner)) return Future.value();
+  Future<void> clear(Object owner) async {
+    if (!identical(owner, _owner)) return;
     _owner = null;
-    return _serial(() async {
-      await initialize();
-      await _plugin.cancelAll();
-    });
+    await _inOrder(_cancelAll);
   }
 
-  Future<void> sync(Object owner, HabitData data) => _serial(() async {
-    if (!identical(owner, _owner) ||
-        defaultTargetPlatform != TargetPlatform.android) {
-      return;
-    }
-    await initialize();
+  Future<void> _cancelAll() async {
+    if (!_onAndroid) return;
+    await _initialize();
     await _plugin.cancelAll();
-    if (!data.habits.any((h) => h.reminderMinutes != null)) return;
-    final enabled = await _plugin
-        .resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin
-        >()
-        ?.areNotificationsEnabled();
-    if (enabled == false) throw StateError('Notifications are disabled');
+  }
+
+  /// Deletes all scheduled reminders and creates them again from [data]. This
+  /// is simpler and safer than finding out which ones changed.
+  Future<void> sync(Object owner, HabitData data) => _inOrder(() async {
+    if (!_onAndroid || !identical(owner, _owner)) return;
+    await _cancelAll();
+    if (data.habits.every((h) => h.reminderMinutes == null)) return;
+    if (await _android?.areNotificationsEnabled() == false) {
+      throw StateError('Notifications are disabled');
+    }
     final zone = await FlutterTimezone.getLocalTimezone();
     tz.setLocalLocation(tz.getLocation(zone.identifier));
-    var id = 0;
     final now = tz.TZDateTime.now(tz.local);
+
+    var id = 0;
     for (final habit in data.habits) {
       final minutes = habit.reminderMinutes;
       if (minutes == null) continue;
+      final doneToday =
+          data.completions[habit.id]?.contains(dateKey(now)) ?? false;
       for (var weekday = 1; weekday <= 7; weekday++) {
-        if (habit.days & (1 << (weekday - 1)) == 0) continue;
-        final doneToday =
-            data.completions[habit.id]?.contains(dateKey(now)) ?? false;
-        final next = nextReminderDate(
-          now,
-          weekday,
-          minutes,
-          doneToday: doneToday,
-        );
+        if (!hasWeekday(habit.days, weekday)) continue;
         if (!identical(owner, _owner)) return;
-        await _plugin.zonedSchedule(
+        await _scheduleWeekly(
           id++,
           habit.name,
-          'Time for your habit',
-          next,
-          const NotificationDetails(
-            android: AndroidNotificationDetails(
-              'habit_reminders',
-              'Habit reminders',
-              channelDescription: 'Your scheduled habit reminders',
-              importance: Importance.high,
-              priority: Priority.high,
-              visibility: NotificationVisibility.private,
-            ),
-          ),
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+          nextReminderDate(now, weekday, minutes, doneToday: doneToday),
         );
       }
     }
   });
-  Future<void> _serial(Future<void> Function() action) {
-    final result = _tail.then((_) => action());
-    _tail = result.catchError((Object _) {});
+
+  /// First at [first], then every week on the same day and time.
+  Future<void> _scheduleWeekly(int id, String title, tz.TZDateTime first) =>
+      _plugin.zonedSchedule(
+        id,
+        title,
+        'Time for your habit',
+        first,
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'habit_reminders',
+            'Habit reminders',
+            channelDescription: 'Your scheduled habit reminders',
+            importance: Importance.high,
+            priority: Priority.high,
+            visibility: NotificationVisibility.private,
+          ),
+        ),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+      );
+
+  /// Runs the actions one after another, so that deleting and scheduling never
+  /// mix even if the user taps quickly.
+  Future<void> _last = Future.value();
+  Future<void> _inOrder(Future<void> Function() action) {
+    final result = _last.then((_) => action());
+    _last = result.catchError((Object _) {});
     return result;
   }
 }

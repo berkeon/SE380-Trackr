@@ -6,17 +6,35 @@ import '../data/habit_repository.dart';
 import '../models/habit.dart';
 import '../models/habit_data.dart';
 
+/// Stores the habits on the phone with SQLite.
 class HabitDb implements HabitRepository {
-  final String? databasePath;
+  final String? databasePath; // Only tests choose their own path.
   HabitDb({this.databasePath});
+
   Future<Database>? _opening;
   final _changes = StreamController<void>.broadcast();
+
+  /// Opens the database on first use. If that fails, the next use tries again.
   Future<Database> get _database =>
       _opening ??= _open().catchError((Object error, StackTrace stack) {
         _opening = null;
         Error.throwWithStackTrace(error, stack);
       });
-  Future<void> _create(DatabaseExecutor db) async {
+
+  Future<Database> _open() async => openDatabase(
+    databasePath ?? p.join(await getDatabasesPath(), 'habits.db'),
+    version: 2,
+    singleInstance: false,
+    onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+    onCreate: (db, _) => _createTables(db),
+    onUpgrade: (db, oldVersion, _) async {
+      if (oldVersion < 2) await _upgradeFromVersion1(db);
+    },
+  );
+
+  /// One row per habit, and one row per habit per completed day. Deleting a
+  /// habit also deletes its completions (ON DELETE CASCADE).
+  Future<void> _createTables(Database db) async {
     await db.execute(
       'CREATE TABLE habits (id TEXT PRIMARY KEY, name TEXT NOT NULL, color INTEGER NOT NULL, days INTEGER NOT NULL, createdOn TEXT NOT NULL, reminderMinutes INTEGER, schedules TEXT NOT NULL)',
     );
@@ -25,97 +43,73 @@ class HabitDb implements HabitRepository {
     );
   }
 
-  Future<Database> _open() async => openDatabase(
-    databasePath ?? p.join(await getDatabasesPath(), 'habits.db'),
-    version: 2,
-    singleInstance: false,
-    onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
-    onCreate: (db, _) => _create(db),
-    onUpgrade: (db, old, _) async {
-      if (old < 2) {
-        final habits = await db.query('habits');
-        final done = await db.query('completions');
-        await db.execute('DROP TABLE completions');
-        await db.execute('DROP TABLE habits');
-        await _create(db);
-        for (final row in habits) {
-          final dates =
-              done
-                  .where((c) => c['habit_id'] == row['id'])
-                  .map((c) => c['date'] as String)
-                  .toList()
-                ..sort();
-          // Version 1 had no creation date. Use earliest evidence, never invent history.
-          final created = dates.isEmpty ? dateKey(DateTime.now()) : dates.first;
-          await db.insert('habits', {
-            ...row,
-            'id': 'legacy-${row['id']}',
-            'createdOn': created,
-            'reminderMinutes': null,
-            'schedules': jsonEncode({created: row['days']}),
-          });
-        }
-        for (final row in done) {
-          await db.insert('completions', {
-            ...row,
-            'habit_id': 'legacy-${row['habit_id']}',
-          });
-        }
-      }
-    },
-  );
+  /// The first version of the app had number ids and no creation date. This
+  /// reads the old rows, creates the new tables and writes the rows back.
+  Future<void> _upgradeFromVersion1(Database db) async {
+    final habits = await db.query('habits');
+    final completions = await db.query('completions');
+    await db.execute('DROP TABLE completions');
+    await db.execute('DROP TABLE habits');
+    await _createTables(db);
+    for (final row in habits) {
+      final dates = [
+        for (final c in completions)
+          if (c['habit_id'] == row['id']) c['date'] as String,
+      ]..sort();
+      // The best guess for the creation date is the first completed day.
+      final created = dates.isEmpty ? dateKey(DateTime.now()) : dates.first;
+      await db.insert('habits', {
+        ...row,
+        'id': 'legacy-${row['id']}',
+        'createdOn': created,
+        'reminderMinutes': null,
+        'schedules': jsonEncode({created: row['days']}),
+      });
+    }
+    for (final row in completions) {
+      await db.insert('completions', {
+        ...row,
+        'habit_id': 'legacy-${row['habit_id']}',
+      });
+    }
+  }
+
+  /// Reads both tables in one transaction, so they always match each other.
   Future<HabitData> read() async {
     final db = await _database;
     return db.transaction((txn) async {
-      final rows = await txn.query('habits', orderBy: 'createdOn, id');
-      final habits = rows
-          .map(
-            (r) => Habit.fromMap({
-              ...r,
-              'schedules': jsonDecode(r['schedules'] as String),
-            }),
-          )
-          .toList();
-      final done = <String, Set<String>>{};
-      for (final r in await txn.query('completions')) {
-        done
-            .putIfAbsent(r['habit_id'] as String, () => {})
-            .add(r['date'] as String);
+      final habits = [
+        for (final row in await txn.query('habits', orderBy: 'createdOn, id'))
+          Habit.fromMap({
+            ...row,
+            'schedules': jsonDecode(row['schedules'] as String),
+          }),
+      ];
+      final completions = <String, Set<String>>{};
+      for (final row in await txn.query('completions')) {
+        final id = row['habit_id'] as String;
+        completions.putIfAbsent(id, () => {}).add(row['date'] as String);
       }
-      return HabitData(habits, done);
+      return HabitData(habits, completions);
     });
   }
 
+  /// SQLite does not tell us about changes. So every write below adds an event
+  /// to [_changes], and each event makes us read the data again.
   @override
-  Stream<HabitData> watch() {
-    late StreamController<HabitData> output;
-    StreamSubscription<void>? subscription;
-    var canceled = false;
-    Future<void> pending = Future.value();
-    void refresh() {
-      pending = pending.then((_) async {
-        try {
-          final data = await read();
-          if (!canceled) output.add(data);
-        } catch (error, stack) {
-          if (!canceled) output.addError(error, stack);
-        }
-      });
+  Stream<HabitData> watch() => Stream.multi((output) {
+    Future<void> send() async {
+      try {
+        output.add(await read());
+      } catch (error, stack) {
+        output.addError(error, stack);
+      }
     }
 
-    output = StreamController<HabitData>(
-      onListen: () {
-        subscription = _changes.stream.listen((_) => refresh());
-        refresh();
-      },
-      onCancel: () async {
-        canceled = true;
-        await subscription?.cancel();
-        await pending;
-      },
-    );
-    return output.stream;
-  }
+    final changes = _changes.stream.listen((_) => send());
+    output.onCancel = changes.cancel;
+    send();
+  });
 
   @override
   Future<void> save(Habit habit, {required bool creating}) async {

@@ -1,7 +1,9 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
-
 import '../state/habit_store.dart';
 
+/// Second tab: best streak, this week's percentage, a bar chart and streaks.
+/// The numbers come from HabitStatistics; this file only draws them.
 class StatsScreen extends StatelessWidget {
   final HabitStore store;
   const StatsScreen({super.key, required this.store});
@@ -10,11 +12,10 @@ class StatsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final week = store.weekDays;
-    final counts = week.map(store.doneOn).toList();
-    final maxCount = counts.fold<int>(1, (m, c) => c > m ? c : m);
-    final percent = (store.weekCompletion * 100).round();
+    final stats = store.stats;
+    final counts = stats.weekDays.map(stats.doneOn).toList();
+    final highest = counts.fold(1, max); // At least 1: we divide by it.
+    final percent = (stats.weekCompletion * 100).round();
 
     return Scaffold(
       appBar: AppBar(title: const Text('This week')),
@@ -28,7 +29,7 @@ class StatsScreen extends StatelessWidget {
                     Expanded(
                       child: _StatCard(
                         label: 'Best streak',
-                        value: '${store.bestStreak} days',
+                        value: '${stats.bestStreak} days',
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -47,28 +48,10 @@ class StatsScreen extends StatelessWidget {
                     children: [
                       for (var i = 0; i < 7; i++)
                         Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                Text('${counts[i]}'),
-                                const SizedBox(height: 4),
-                                Container(
-                                  height: counts[i] == 0
-                                      ? 4
-                                      : 100 * counts[i] / maxCount,
-                                  decoration: BoxDecoration(
-                                    color: counts[i] == 0
-                                        ? scheme.surfaceContainerHighest
-                                        : scheme.primary,
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(_dayLetters[i]),
-                              ],
-                            ),
+                          child: _DayBar(
+                            letter: _dayLetters[i],
+                            count: counts[i],
+                            highest: highest,
                           ),
                         ),
                     ],
@@ -78,15 +61,56 @@ class StatsScreen extends StatelessWidget {
                 const Text('Streaks'),
                 const SizedBox(height: 8),
                 if (store.habits.isEmpty) const Text('No habits yet.'),
-                for (final h in store.habits)
+                for (final habit in store.habits)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
-                    leading: CircleAvatar(radius: 8, backgroundColor: h.color),
-                    title: Text(h.name),
-                    trailing: Text('${store.streak(h)} days'),
+                    leading: CircleAvatar(
+                      radius: 8,
+                      backgroundColor: habit.color,
+                    ),
+                    title: Text(habit.name),
+                    trailing: Text('${stats.streak(habit)} days'),
                   ),
               ],
             ),
+    );
+  }
+}
+
+/// One day of the chart. The best day is 100 pixels high.
+class _DayBar extends StatelessWidget {
+  final String letter;
+  final int count;
+  final int highest;
+  const _DayBar({
+    required this.letter,
+    required this.count,
+    required this.highest,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          Text('$count'),
+          const SizedBox(height: 4),
+          Container(
+            height: count == 0 ? 4 : 100 * count / highest,
+            decoration: BoxDecoration(
+              color: count == 0
+                  ? scheme.surfaceContainerHighest
+                  : scheme.primary,
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(letter),
+        ],
+      ),
     );
   }
 }
@@ -97,19 +121,17 @@ class _StatCard extends StatelessWidget {
   const _StatCard({required this.label, required this.value});
 
   @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label, style: Theme.of(context).textTheme.bodySmall),
-            const SizedBox(height: 4),
-            Text(value, style: Theme.of(context).textTheme.headlineSmall),
-          ],
-        ),
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 4),
+          Text(value, style: Theme.of(context).textTheme.headlineSmall),
+        ],
       ),
-    );
-  }
+    ),
+  );
 }

@@ -4,106 +4,99 @@ import '../models/habit.dart';
 import '../models/habit_data.dart';
 import 'habit_repository.dart';
 
-/// Permanently bound to one UID. Never reused across accounts.
+/// Stores the habits of one account in Firestore: users/{uid}/habits/{habitId}.
 class CloudHabitRepository implements HabitRepository {
   final CollectionReference<Map<String, dynamic>> _habits;
-  final _errors = StreamController<HabitData>.broadcast();
-  bool _disposed = false;
-  CloudHabitRepository(String uid, {FirebaseFirestore? firestore})
-    : _habits = (firestore ?? FirebaseFirestore.instance)
+  final _writeErrors = StreamController<HabitData>.broadcast();
+
+  CloudHabitRepository(String uid)
+    : _habits = FirebaseFirestore.instance
           .collection('users')
           .doc(uid)
           .collection('habits');
+
+  /// Firestore sends a new snapshot after every change. Rejected writes are
+  /// reported through the same stream.
   @override
-  Stream<HabitData> watch() {
-    late StreamController<HabitData> output;
-    StreamSubscription? snapshots;
-    StreamSubscription? errors;
-    output = StreamController<HabitData>(
-      onListen: () {
-        errors = _errors.stream.listen(output.add, onError: output.addError);
-        snapshots = _habits.snapshots(includeMetadataChanges: true).listen((
-          snapshot,
-        ) {
-          try {
-            final done = <String, Set<String>>{};
-            final habits =
-                snapshot.docs.map((doc) {
-                  final data = doc.data();
-                  done[doc.id] = (data['completions'] as Map? ?? {}).entries
-                      .where((e) => e.value == true)
-                      .map((e) => e.key as String)
-                      .toSet();
-                  return Habit.fromMap({...data, 'id': doc.id});
-                }).toList()..sort(
-                  (a, b) => (a.createdOn ?? '').compareTo(b.createdOn ?? ''),
-                );
-            output.add(
-              HabitData(
-                habits,
-                done,
-                pendingWrites: snapshot.metadata.hasPendingWrites,
-                fromCache: snapshot.metadata.isFromCache,
-              ),
-            );
-          } catch (error, stack) {
-            output.addError(error, stack);
-          }
-        }, onError: output.addError);
-      },
-      onCancel: () async {
-        await snapshots?.cancel();
-        await errors?.cancel();
-      },
+  Stream<HabitData> watch() => Stream.multi((output) {
+    final errors = _writeErrors.stream.listen(null, onError: output.addError);
+    final snapshots = _habits
+        .snapshots(includeMetadataChanges: true)
+        .map(_toHabitData)
+        .listen(output.add, onError: output.addError);
+    output.onCancel = () async {
+      await snapshots.cancel();
+      await errors.cancel();
+    };
+  });
+
+  HabitData _toHabitData(QuerySnapshot<Map<String, dynamic>> snapshot) {
+    final habits = <Habit>[];
+    final completions = <String, Set<String>>{};
+    for (final doc in snapshot.docs) {
+      final data = doc.data();
+      habits.add(Habit.fromMap({...data, 'id': doc.id}));
+      final dates = data['completions'] as Map? ?? {};
+      completions[doc.id] = {
+        for (final entry in dates.entries)
+          if (entry.value == true) entry.key as String,
+      };
+    }
+    habits.sort((a, b) => (a.createdOn ?? '').compareTo(b.createdOn ?? ''));
+    return HabitData(
+      habits,
+      completions,
+      pendingWrites: snapshot.metadata.hasPendingWrites,
+      fromCache: snapshot.metadata.isFromCache,
     );
-    return output.stream;
   }
 
-  // Local snapshots are immediate; server acknowledgements can wait indefinitely
-  // offline. Keep forms usable and report rejected writes through the stream.
-  void _queue(Future<void> write) {
+  /// Without internet a write finishes only after the connection is back. So we
+  /// do not wait for it; Firestore shows the change on the phone immediately.
+  void _sendInBackground(Future<void> write) {
     unawaited(
       write.catchError((Object error, StackTrace stack) {
-        if (!_disposed) _errors.addError(error, stack);
+        if (!_writeErrors.isClosed) _writeErrors.addError(error, stack);
       }),
     );
   }
 
   @override
   Future<void> save(Habit habit, {required bool creating}) async {
-    final fields = habit.toMap()..remove('id');
     final scheduleDates = habit.schedules.keys.toList()..sort();
-    fields['scheduleOn'] = scheduleDates.last;
+    final fields = {
+      ...habit.toMap()..remove('id'),
+      'scheduleOn': scheduleDates.last,
+    };
+    final doc = _habits.doc(habit.id);
     if (creating) {
-      _queue(
-        _habits.doc(habit.id).set({
+      _sendInBackground(
+        doc.set({
           ...fields,
           'completions': <String, bool>{},
           'completionOn': null,
         }),
       );
     } else {
-      _queue(_habits.doc(habit.id).update(fields));
+      _sendInBackground(doc.update(fields));
     }
   }
 
   @override
-  Future<void> remove(String id) async => _queue(_habits.doc(id).delete());
+  Future<void> remove(String id) async =>
+      _sendInBackground(_habits.doc(id).delete());
+
+  /// Changes only that day's field, so other days marked on another device are
+  /// not overwritten.
   @override
-  Future<void> setDone(String id, String date, bool done) async {
-    // Date field paths preserve other devices' completions. update never
-    // resurrects deleted habits.
-    _queue(
-      _habits.doc(id).update({
-        'completions.$date': done ? true : FieldValue.delete(),
-        'completionOn': date,
-      }),
-    );
-  }
+  Future<void> setDone(String id, String date, bool done) async =>
+      _sendInBackground(
+        _habits.doc(id).update({
+          'completions.$date': done ? true : FieldValue.delete(),
+          'completionOn': date,
+        }),
+      );
 
   @override
-  Future<void> dispose() async {
-    _disposed = true;
-    await _errors.close();
-  }
+  Future<void> dispose() => _writeErrors.close();
 }

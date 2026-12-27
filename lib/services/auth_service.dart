@@ -1,36 +1,40 @@
-import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
+/// Who is using the app: a signed-in [user], a [guest] on this phone, or nobody
+/// yet. There is one AuthService and it lives as long as the app.
 class AuthService extends ChangeNotifier {
-  final bool configured;
-  final String? setupError;
-  StreamSubscription<User?>? _subscription;
-  Future<void>? _googleInit;
+  final bool configured; // Is Firebase set up in this build?
   User? user;
   bool guest = false;
   bool busy = false;
-  bool _disposed = false;
-  AuthService({required this.configured, this.setupError}) {
-    if (configured) {
-      user = FirebaseAuth.instance.currentUser;
-      _subscription = FirebaseAuth.instance.userChanges().listen((value) {
-        user = value;
-        if (value != null) guest = false;
-        if (!_disposed) notifyListeners();
-      });
-    }
+  Future<void>? _googleInit;
+
+  FirebaseAuth get _auth => FirebaseAuth.instance;
+
+  AuthService({required this.configured}) {
+    if (!configured) return;
+    user = _auth.currentUser;
+    _auth.userChanges().listen((value) {
+      user = value;
+      if (value != null) guest = false;
+      notifyListeners();
+    });
   }
+
+  /// Without Firebase the app still opens, but only in guest mode.
   static Future<AuthService> initialize() async {
     try {
       await Firebase.initializeApp();
       return AuthService(configured: true);
-    } catch (error) {
-      return AuthService(configured: false, setupError: error.toString());
+    } catch (_) {
+      return AuthService(configured: false);
     }
   }
+
+  // ---- Guest mode ----
 
   void continueLocally() {
     guest = true;
@@ -42,6 +46,9 @@ class AuthService extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ---- Account actions ----
+
+  /// Runs one account action at a time; buttons are disabled while [busy].
   Future<void> _run(Future<void> Function() action) async {
     if (busy) return;
     busy = true;
@@ -50,63 +57,62 @@ class AuthService extends ChangeNotifier {
       await action();
     } finally {
       busy = false;
-      if (!_disposed) notifyListeners();
+      notifyListeners();
     }
   }
 
-  Future<void> signIn(String email, String password) => _run(() async {
-    await FirebaseAuth.instance.signInWithEmailAndPassword(
+  Future<void> signIn(String email, String password) => _run(
+    () => _auth.signInWithEmailAndPassword(
       email: email.trim(),
       password: password,
-    );
-  });
+    ),
+  );
+
   Future<void> register(String email, String password, String name) =>
       _run(() async {
-        final credential = await FirebaseAuth.instance
-            .createUserWithEmailAndPassword(
-              email: email.trim(),
-              password: password,
-            );
+        final credential = await _auth.createUserWithEmailAndPassword(
+          email: email.trim(),
+          password: password,
+        );
         await credential.user!.updateDisplayName(name.trim());
-        // Verification can be retried from Profile if delivery fails.
         try {
           await credential.user!.sendEmailVerification();
         } on FirebaseAuthException {
-          /* Retry in Profile. */
+          // The account exists; the email can be sent again from Profile.
         }
       });
+
+  /// Google gives us a token, and Firebase opens the session with it.
   Future<void> googleSignIn() => _run(() async {
-    _googleInit ??= GoogleSignIn.instance.initialize();
-    await _googleInit;
+    await (_googleInit ??= GoogleSignIn.instance.initialize());
     final account = await GoogleSignIn.instance.authenticate();
     final token = account.authentication.idToken;
     if (token == null) throw StateError('Google did not return an ID token');
-    await FirebaseAuth.instance.signInWithCredential(
+    await _auth.signInWithCredential(
       GoogleAuthProvider.credential(idToken: token),
     );
   });
-  Future<void> resetPassword(String email) => _run(() async {
-    await FirebaseAuth.instance.sendPasswordResetEmail(email: email.trim());
-  });
-  Future<void> signOut() => _run(() async {
-    if (_googleInit != null) await GoogleSignIn.instance.signOut();
-    await FirebaseAuth.instance.signOut();
-    guest = false;
-  });
+
+  Future<void> resetPassword(String email) =>
+      _run(() => _auth.sendPasswordResetEmail(email: email.trim()));
+
   Future<void> verifyEmail() => _run(() async {
     await user?.sendEmailVerification();
   });
+
+  /// Asks Firebase again, for example after the email was verified.
   Future<void> refreshUser() => _run(() async {
     await user?.reload();
   });
-  @override
-  void dispose() {
-    _disposed = true;
-    unawaited(_subscription?.cancel());
-    super.dispose();
-  }
+
+  Future<void> signOut() => _run(() async {
+    if (_googleInit != null) await GoogleSignIn.instance.signOut();
+    await _auth.signOut();
+    guest = false;
+  });
 }
 
+/// Turns a sign-in error into a sentence the user can understand.
 String authError(Object error) {
   if (error is GoogleSignInException &&
       error.code == GoogleSignInExceptionCode.canceled) {
