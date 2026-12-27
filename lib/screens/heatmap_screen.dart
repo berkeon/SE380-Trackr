@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import '../models/habit.dart';
 import '../state/habit_store.dart';
 import '../widgets/heatmap.dart';
+import '../widgets/messages.dart';
 
 /// Month calendar where each day gets darker as more habits are completed.
-/// Tapping a day lists its habits.
+/// Tapping a day lists its habits, and they can be marked there, so a day the
+/// user forgot can be corrected later.
 class HeatmapScreen extends StatefulWidget {
   final HabitStore store;
   const HeatmapScreen({super.key, required this.store});
@@ -28,6 +30,16 @@ class _HeatmapScreenState extends State<HeatmapScreen> {
       // Keep the details below in the visible month: its last day, or today.
       _selected = _monthEnd.isAfter(today) ? today : _monthEnd;
     });
+  }
+
+  /// Marks the habit on the selected day, or takes the mark back.
+  Future<void> _toggle(Habit habit) async {
+    try {
+      await store.toggle(habit, _selected);
+    } catch (_) {
+      if (!mounted) return;
+      showMessage(context, 'Could not update this habit. Please try again.');
+    }
   }
 
   @override
@@ -171,9 +183,13 @@ class _HeatmapScreenState extends State<HeatmapScreen> {
 
   Widget _habitRow(Habit habit, bool done) => ListTile(
     contentPadding: EdgeInsets.zero,
-    leading: Icon(
-      done ? Icons.check_circle : Icons.radio_button_unchecked,
-      color: habit.color,
+    leading: IconButton(
+      tooltip: 'Toggle completion',
+      onPressed: store.isBusy(habit.id!) ? null : () => _toggle(habit),
+      icon: Icon(
+        done ? Icons.check_circle : Icons.radio_button_unchecked,
+        color: habit.color,
+      ),
     ),
     title: Text(habit.name),
     trailing: Text(done ? 'Done' : 'Not done'),

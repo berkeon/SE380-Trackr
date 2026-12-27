@@ -114,6 +114,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('1 of 2 done'), findsOneWidget);
   });
+  testWidgets('a past day can be marked and unmarked in the calendar', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(411, 914);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final store = HabitStore(
+      repository: FixedRepository(
+        HabitData(
+          [read, gym],
+          {
+            'read': {'2026-12-10', '2026-12-12'},
+          },
+        ),
+      ),
+      clock: () => now,
+    );
+    addTearDown(store.dispose);
+    await store.load();
+    await tester.pumpWidget(MaterialApp(home: HeatmapScreen(store: store)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('11'));
+    await tester.pumpAndSettle();
+    expect(find.text('0 of 2 done'), findsOneWidget);
+    expect(store.stats.streak(read), 1); // The missed 11th breaks it.
+
+    await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
+    await tester.pumpAndSettle();
+    expect(find.text('1 of 2 done'), findsOneWidget);
+    expect(store.isDone('read', DateTime(2026, 12, 11)), isTrue);
+    expect(store.isDone('read', now), isFalse); // Only that day changed.
+    expect(store.stats.streak(read), 3); // The streak is repaired.
+
+    await tester.tap(find.byIcon(Icons.check_circle));
+    await tester.pumpAndSettle();
+    expect(find.text('0 of 2 done'), findsOneWidget);
+    expect(store.stats.streak(read), 1);
+  });
   testWidgets('months stop at the first habit and at the current month', (
     tester,
   ) async {
