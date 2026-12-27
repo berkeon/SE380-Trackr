@@ -14,7 +14,7 @@ class MemoryRepository implements HabitRepository {
     : data = HabitData(List.of(initial.habits), {
         for (final entry in initial.completions.entries)
           entry.key: Set.of(entry.value),
-      });
+      }, skips: {});
   final updates = StreamController<HabitData>.broadcast();
   final closed = Completer<void>();
   Completer<void>? gate;
@@ -36,7 +36,7 @@ class MemoryRepository implements HabitRepository {
     data = HabitData([
       ...data.habits.where((h) => h.id != habit.id),
       habit,
-    ], data.completions);
+    ], data.completions, skips: data.skips);
     updates.add(data);
   }
 
@@ -54,10 +54,18 @@ class MemoryRepository implements HabitRepository {
   }
 
   @override
+  Future<void> setSkipped(String id, String date, bool skipped) async {
+    final dates = data.skips.putIfAbsent(id, () => {});
+    skipped ? dates.add(date) : dates.remove(date);
+    updates.add(data);
+  }
+
+  @override
   Future<void> remove(String id) async {
     data = HabitData(
       data.habits.where((h) => h.id != id).toList(),
       data.completions..remove(id),
+      skips: data.skips..remove(id),
     );
     updates.add(data);
   }
@@ -107,6 +115,42 @@ void main() {
     expect(store.isDone('one', DateTime(2026, 12, 13)), isTrue);
     await store.toggle(h, DateTime(2026, 12, 13));
     expect(store.isDone('one', DateTime(2026, 12, 13)), isFalse);
+  });
+  test('done and skipped replace each other and a skip can be undone', () async {
+    final today = DateTime(2026, 12, 13);
+    await store.toggle(h, today);
+    await store.toggleSkip(h, today);
+    expect(store.isSkipped('one', today), isTrue);
+    expect(store.isDone('one', today), isFalse);
+    await store.toggle(h, today);
+    expect(store.isDone('one', today), isTrue);
+    expect(store.isSkipped('one', today), isFalse);
+    await store.toggleSkip(h, today);
+    await store.toggleSkip(h, today);
+    expect(store.isSkipped('one', today), isFalse);
+    // Coming days cannot be skipped.
+    await store.toggleSkip(h, DateTime(2026, 12, 14));
+    expect(store.isSkipped('one', DateTime(2026, 12, 14)), isFalse);
+  });
+  testWidgets('skipping from the menu keeps the streak and the card', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ListenableBuilder(
+          listenable: store,
+          builder: (_, _) => HomeScreen(store: store),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('0 of 1 done today'), findsOneWidget);
+    await tester.tap(find.byTooltip('Habit options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Skip today'));
+    await tester.pumpAndSettle();
+    expect(find.text('0 of 0 done today'), findsOneWidget);
+    expect(find.text('Streak: 1 days · Skipped today'), findsOneWidget);
   });
   test('loading error exits spinner and retry receives data', () async {
     repo.updates.addError(StateError('Database unavailable'));

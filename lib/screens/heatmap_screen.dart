@@ -42,6 +42,16 @@ class _HeatmapScreenState extends State<HeatmapScreen> {
     }
   }
 
+  /// Skips the habit on the selected day, or takes the skip back.
+  Future<void> _skip(Habit habit) async {
+    try {
+      await store.toggleSkip(habit, _selected);
+    } catch (_) {
+      if (!mounted) return;
+      showMessage(context, 'Could not update this habit. Please try again.');
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Activity')),
@@ -131,7 +141,7 @@ class _HeatmapScreenState extends State<HeatmapScreen> {
         selected: day == _selected,
         label:
             '${MaterialLocalizations.of(context).formatMediumDate(day)}, '
-            '${stats.doneOn(day)} of ${stats.scheduledOn(day).length} done',
+            '${stats.doneOn(day)} of ${stats.countedOn(day)} done',
         excludeSemantics: true,
         onTap: select,
         child: Material(
@@ -173,25 +183,47 @@ class _HeatmapScreenState extends State<HeatmapScreen> {
       Text(
         habits.isEmpty
             ? 'No habits were scheduled on this day.'
-            : '${stats.doneOn(_selected)} of ${habits.length} done',
+            : '${stats.doneOn(_selected)} of ${stats.countedOn(_selected)} done',
       ),
       const SizedBox(height: 8),
       for (final habit in habits)
-        _habitRow(habit, stats.isDone(habit, _selected)),
+        _habitRow(habit),
     ];
   }
 
-  Widget _habitRow(Habit habit, bool done) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    leading: IconButton(
-      tooltip: 'Toggle completion',
-      onPressed: store.isBusy(habit.id!) ? null : () => _toggle(habit),
-      icon: Icon(
-        done ? Icons.check_circle : Icons.radio_button_unchecked,
-        color: habit.color,
+  /// Check button, name, and on the right the state with the skip button.
+  Widget _habitRow(Habit habit) {
+    final done = store.isDone(habit.id!, _selected);
+    final skipped = store.isSkipped(habit.id!, _selected);
+    final busy = store.isBusy(habit.id!);
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: IconButton(
+        tooltip: 'Toggle completion',
+        onPressed: busy ? null : () => _toggle(habit),
+        icon: Icon(
+          done ? Icons.check_circle : Icons.radio_button_unchecked,
+          color: habit.color,
+        ),
       ),
-    ),
-    title: Text(habit.name),
-    trailing: Text(done ? 'Done' : 'Not done'),
-  );
+      title: Text(habit.name),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            skipped
+                ? 'Skipped'
+                : done
+                ? 'Done'
+                : 'Not done',
+          ),
+          IconButton(
+            tooltip: skipped ? 'Undo skip' : 'Skip this day',
+            onPressed: busy ? null : () => _skip(habit),
+            icon: Icon(skipped ? Icons.next_plan : Icons.next_plan_outlined),
+          ),
+        ],
+      ),
+    );
+  }
 }

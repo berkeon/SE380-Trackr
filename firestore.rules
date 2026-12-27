@@ -29,7 +29,7 @@ service cloud.firestore {
       let keys = next.completions.diff(old.completions).affectedKeys();
       return keys.size() <= 1 && validDate(next.completionOn) && next.completionOn >= next.createdOn
         && keys.hasOnly([next.completionOn])
-        && (!next.completions.keys().hasAny([next.completionOn]) || next.completions[next.completionOn] == true);
+        && (!next.completions.keys().hasAny([next.completionOn]) || next.completions[next.completionOn] in [true, 'skipped']);
     }
     match /users/{uid}/habits/{habitId} {
       allow read: if owns(uid);

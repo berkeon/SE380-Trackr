@@ -101,6 +101,8 @@ test('date-specific writes preserve other completions and support undo', async (
   assert.equal(Object.keys(undone.body.fields.completions.mapValue.fields).length, 1);
   await denied(await request('PATCH', p, 'alice', { completionOn: '2026-12-12', completions: { '2026-12-12': false } },
     ['completionOn', 'completions.`2026-12-12`']));
+  await allowed(await request('PATCH', p, 'alice', { completionOn: '2026-12-12', completions: { '2026-12-12': 'skipped' } },
+    ['completionOn', 'completions.`2026-12-12`']));
 });
 test('unscoped collections and profile documents are denied', async () => {
   await denied(await request('GET', 'users', 'alice'));

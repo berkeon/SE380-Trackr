@@ -37,6 +37,15 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _skip(Habit habit) async {
+    try {
+      await store.toggleSkip(habit, store.clock());
+    } catch (_) {
+      if (!mounted) return;
+      showMessage(context, 'Could not update this habit. Please try again.');
+    }
+  }
+
   Future<void> _delete(Habit habit) async {
     final confirmed = await confirm(
       context,
@@ -99,7 +108,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// "1 of 2 done today" with a progress bar.
   Widget _progressCard(DateTime now) {
-    final total = store.stats.scheduledOn(now).length;
+    final total = store.stats.countedOn(now); // Without skipped habits.
     final done = store.stats.doneOn(now);
     return Card(
       color: Theme.of(context).colorScheme.primaryContainer,
@@ -136,10 +145,11 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// One habit: check button, name, streak and the edit/delete menu.
+  /// One habit: check button, name, streak and the skip/edit/delete menu.
   Widget _habitCard(Habit habit, DateTime now) {
     final scheduled = habit.isScheduled(now);
     final done = store.isDone(habit.id!, now);
+    final skipped = store.isSkipped(habit.id!, now);
     return Card(
       child: ListTile(
         onTap: () => _editHabit(habit),
@@ -149,7 +159,11 @@ class _HomeScreenState extends State<HomeScreen> {
               ? () => _toggle(habit)
               : null,
           icon: Icon(
-            done ? Icons.check_circle : Icons.radio_button_unchecked,
+            skipped
+                ? Icons.next_plan_outlined
+                : done
+                ? Icons.check_circle
+                : Icons.radio_button_unchecked,
             color: habit.color,
           ),
         ),
@@ -161,15 +175,24 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         subtitle: Text(
           'Streak: ${store.stats.streak(habit)} days'
-          '${scheduled ? '' : ' · Not today'}',
+          '${scheduled ? '' : ' · Not today'}'
+          '${skipped ? ' · Skipped today' : ''}',
         ),
         trailing: PopupMenuButton<String>(
           tooltip: 'Habit options',
-          onSelected: (value) =>
-              value == 'edit' ? _editHabit(habit) : _delete(habit),
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 'edit', child: Text('Edit')),
-            PopupMenuItem(value: 'delete', child: Text('Delete')),
+          onSelected: (value) {
+            if (value == 'skip') _skip(habit);
+            if (value == 'edit') _editHabit(habit);
+            if (value == 'delete') _delete(habit);
+          },
+          itemBuilder: (_) => [
+            if (scheduled)
+              PopupMenuItem(
+                value: 'skip',
+                child: Text(skipped ? 'Undo skip' : 'Skip today'),
+              ),
+            const PopupMenuItem(value: 'edit', child: Text('Edit')),
+            const PopupMenuItem(value: 'delete', child: Text('Delete')),
           ],
         ),
       ),

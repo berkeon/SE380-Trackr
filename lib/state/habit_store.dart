@@ -40,10 +40,12 @@ class HabitStore extends ChangeNotifier {
   bool isBusy(String id) => _busy.contains(id);
   bool isDone(String id, DateTime day) =>
       _data.completions[id]?.contains(dateKey(day)) ?? false;
+  bool isSkipped(String id, DateTime day) =>
+      _data.skips[id]?.contains(dateKey(day)) ?? false;
 
   /// Streaks, percentages and daily counts for the current data.
   HabitStatistics get stats =>
-      HabitStatistics(habits, _data.completions, clock());
+      HabitStatistics(habits, _data.completions, clock(), skips: _data.skips);
 
   /// Starts listening to the repository. Also used by the Retry button.
   Future<void> load() async {
@@ -119,18 +121,38 @@ class HabitStore extends ChangeNotifier {
 
   /// Marks the habit as done on [day], or takes the mark back.
   Future<void> toggle(Habit habit, DateTime day) async {
-    final inFuture = dayOnly(day).isAfter(dayOnly(clock()));
-    if (inFuture || !habit.isScheduled(day)) return;
+    if (!_canChange(habit, day)) return;
     final id = habit.id!;
+    final date = dateKey(day);
     await _runOnce(id, () async {
       final done = !isDone(id, day);
-      await repository.setDone(id, dateKey(day), done);
+      await repository.setDone(id, date, done);
       if (_disposed) return;
       // Update our copy now, without waiting for the repository's next data.
+      _data.skips[id]?.remove(date);
       final dates = _data.completions.putIfAbsent(id, () => {});
-      done ? dates.add(dateKey(day)) : dates.remove(dateKey(day));
+      done ? dates.add(date) : dates.remove(date);
     });
   }
+
+  /// Skips the habit on [day] (ill, on holiday), or takes the skip back.
+  Future<void> toggleSkip(Habit habit, DateTime day) async {
+    if (!_canChange(habit, day)) return;
+    final id = habit.id!;
+    final date = dateKey(day);
+    await _runOnce(id, () async {
+      final skipped = !isSkipped(id, day);
+      await repository.setSkipped(id, date, skipped);
+      if (_disposed) return;
+      _data.completions[id]?.remove(date);
+      final dates = _data.skips.putIfAbsent(id, () => {});
+      skipped ? dates.add(date) : dates.remove(date);
+    });
+  }
+
+  /// Coming days and days that are not scheduled cannot be changed.
+  bool _canChange(Habit habit, DateTime day) =>
+      !dayOnly(day).isAfter(dayOnly(clock())) && habit.isScheduled(day);
 
   /// Ignores a second tap on the same habit while the first is still running.
   Future<void> _runOnce(String id, Future<void> Function() action) async {

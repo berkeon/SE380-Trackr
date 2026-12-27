@@ -33,6 +33,7 @@ class CloudHabitRepository implements HabitRepository {
   HabitData _toHabitData(QuerySnapshot<Map<String, dynamic>> snapshot) {
     final habits = <Habit>[];
     final completions = <String, Set<String>>{};
+    final skips = <String, Set<String>>{};
     for (final doc in snapshot.docs) {
       final data = doc.data();
       habits.add(Habit.fromMap({...data, 'id': doc.id}));
@@ -41,11 +42,16 @@ class CloudHabitRepository implements HabitRepository {
         for (final entry in dates.entries)
           if (entry.value == true) entry.key as String,
       };
+      skips[doc.id] = {
+        for (final entry in dates.entries)
+          if (entry.value == 'skipped') entry.key as String,
+      };
     }
     habits.sort((a, b) => (a.createdOn ?? '').compareTo(b.createdOn ?? ''));
     return HabitData(
       habits,
       completions,
+      skips: skips,
       pendingWrites: snapshot.metadata.hasPendingWrites,
       fromCache: snapshot.metadata.isFromCache,
     );
@@ -86,16 +92,19 @@ class CloudHabitRepository implements HabitRepository {
   Future<void> remove(String id) async =>
       _sendInBackground(_habits.doc(id).delete());
 
-  /// Changes only that day's field, so other days marked on another device are
-  /// not overwritten.
   @override
   Future<void> setDone(String id, String date, bool done) async =>
-      _sendInBackground(
-        _habits.doc(id).update({
-          'completions.$date': done ? true : FieldValue.delete(),
-          'completionOn': date,
-        }),
-      );
+      _setDay(id, date, done ? true : FieldValue.delete());
+
+  @override
+  Future<void> setSkipped(String id, String date, bool skipped) async =>
+      _setDay(id, date, skipped ? 'skipped' : FieldValue.delete());
+
+  /// Changes only that day's field, so other days marked on another device are
+  /// not overwritten.
+  void _setDay(String id, String date, Object value) => _sendInBackground(
+    _habits.doc(id).update({'completions.$date': value, 'completionOn': date}),
+  );
 
   @override
   Future<void> dispose() => _writeErrors.close();

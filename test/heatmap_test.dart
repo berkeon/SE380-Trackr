@@ -21,6 +21,8 @@ class FixedRepository implements HabitRepository {
   @override
   Future<void> setDone(String id, String date, bool done) async {}
   @override
+  Future<void> setSkipped(String id, String date, bool skipped) async {}
+  @override
   Future<void> dispose() async {}
 }
 

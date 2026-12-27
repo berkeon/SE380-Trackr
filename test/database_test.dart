@@ -106,4 +106,54 @@ void main() {
       expect((await repository.read()).habits, isEmpty);
     },
   );
+  test('a skipped day is saved, and done replaces it', () async {
+    const h = Habit(
+      id: 'one',
+      name: 'Read',
+      colorIndex: 0,
+      days: 127,
+      createdOn: '2026-12-01',
+      schedules: {'2026-12-01': 127},
+    );
+    await repository.save(h, creating: true);
+    await repository.setSkipped('one', '2026-12-10', true);
+    var data = await repository.read();
+    expect(data.skips['one'], {'2026-12-10'});
+    expect(data.completions, isEmpty);
+    await repository.setDone('one', '2026-12-10', true);
+    data = await repository.read();
+    expect(data.completions['one'], {'2026-12-10'});
+    expect(data.skips, isEmpty);
+  });
+  test('v2 database keeps its history and can store skips', () async {
+    final old = await openDatabase(
+      '${temporary.path}/habits.db',
+      version: 2,
+      onCreate: (db, _) async {
+        await db.execute(
+          'CREATE TABLE habits (id TEXT PRIMARY KEY, name TEXT NOT NULL, color INTEGER NOT NULL, days INTEGER NOT NULL, createdOn TEXT NOT NULL, reminderMinutes INTEGER, schedules TEXT NOT NULL)',
+        );
+        await db.execute(
+          'CREATE TABLE completions (habit_id TEXT NOT NULL, date TEXT NOT NULL, PRIMARY KEY (habit_id, date), FOREIGN KEY (habit_id) REFERENCES habits(id) ON DELETE CASCADE)',
+        );
+        await db.insert('habits', {
+          'id': 'one',
+          'name': 'Read',
+          'color': 0,
+          'days': 127,
+          'createdOn': '2026-12-01',
+          'schedules': '{"2026-12-01":127}',
+        });
+        await db.insert('completions', {
+          'habit_id': 'one',
+          'date': '2026-12-10',
+        });
+      },
+    );
+    await old.close();
+    await repository.setSkipped('one', '2026-12-11', true);
+    final data = await repository.read();
+    expect(data.completions['one'], {'2026-12-10'});
+    expect(data.skips['one'], {'2026-12-11'});
+  });
 }

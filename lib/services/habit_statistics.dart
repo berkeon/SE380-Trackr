@@ -6,25 +6,41 @@ import '../models/habit.dart';
 class HabitStatistics {
   final List<Habit> habits;
   final Map<String, Set<String>> completions;
+  final Map<String, Set<String>> skips;
   final DateTime today;
-  HabitStatistics(this.habits, this.completions, DateTime now)
-    : today = dayOnly(now);
+  HabitStatistics(
+    this.habits,
+    this.completions,
+    DateTime now, {
+    this.skips = const {},
+  }) : today = dayOnly(now);
 
   // ---- One day ----
 
   bool isDone(Habit h, DateTime day) =>
       completions[h.id]?.contains(dateKey(day)) ?? false;
 
+  bool isSkipped(Habit h, DateTime day) =>
+      skips[h.id]?.contains(dateKey(day)) ?? false;
+
+  /// Does this day count for the habit? A skipped day is like a free day: it
+  /// does not break the streak and does not lower any percentage.
+  bool counts(Habit h, DateTime day) =>
+      h.isScheduled(day) && !isSkipped(h, day);
+
+  /// The habits to show on that day, with the skipped ones.
   List<Habit> scheduledOn(DateTime day) =>
       habits.where((h) => h.isScheduled(day)).toList();
+
+  int countedOn(DateTime day) => habits.where((h) => counts(h, day)).length;
 
   int doneOn(DateTime day) =>
       scheduledOn(day).where((h) => isDone(h, day)).length;
 
-  /// Share of that day's scheduled habits that were done, from 0 to 1.
-  /// Null when nothing was scheduled.
+  /// Share of that day's habits that were done, from 0 to 1. Null when no
+  /// habit counts on that day.
   double? completionOn(DateTime day) {
-    final total = scheduledOn(day).length;
+    final total = countedOn(day);
     return total == 0 ? null : doneOn(day) / total;
   }
 
@@ -36,12 +52,12 @@ class HabitStatistics {
     return List.generate(7, (i) => addDays(monday, i));
   }
 
-  /// Done / scheduled from Monday until today. Coming days do not count.
+  /// Done / counted from Monday until today. Coming days do not count.
   double get weekCompletion {
     var total = 0;
     var done = 0;
     for (final day in weekDays.where((d) => !d.isAfter(today))) {
-      total += scheduledOn(day).length;
+      total += countedOn(day);
       done += doneOn(day);
     }
     return total == 0 ? 0 : done / total;
@@ -64,7 +80,7 @@ class HabitStatistics {
     if (first == null) return 0;
     var count = 0;
     for (var day = today; !day.isBefore(first); day = addDays(day, -1)) {
-      if (!h.isScheduled(day)) continue; // Free days do not break a streak.
+      if (!counts(h, day)) continue; // Free and skipped days break nothing.
       if (isDone(h, day)) {
         count++;
       } else if (day != today) {
@@ -81,7 +97,7 @@ class HabitStatistics {
     var best = 0;
     var run = 0;
     for (var day = first; !day.isAfter(today); day = addDays(day, 1)) {
-      if (!h.isScheduled(day)) continue;
+      if (!counts(h, day)) continue;
       run = isDone(h, day) ? run + 1 : 0;
       best = max(best, run);
     }

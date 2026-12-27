@@ -10,5 +10,6 @@ abstract class HabitRepository {
   Future<void> save(Habit habit, {required bool creating});
   Future<void> remove(String id);
   Future<void> setDone(String id, String date, bool done);
+  Future<void> setSkipped(String id, String date, bool skipped);
   Future<void> dispose();
 }

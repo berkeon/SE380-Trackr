@@ -8,7 +8,7 @@ import '../models/habit.dart';
 import '../models/habit_data.dart';
 
 /// The next time a reminder for [weekday] should ring. If today's time has
-/// passed, or the habit is already done today, it is one week later.
+/// passed, or the habit is already done or skipped today, it is one week later.
 tz.TZDateTime nextReminderDate(
   tz.TZDateTime now,
   int weekday,
@@ -99,8 +99,10 @@ class ReminderService {
     for (final habit in data.habits) {
       final minutes = habit.reminderMinutes;
       if (minutes == null) continue;
+      final today = dateKey(now);
       final doneToday =
-          data.completions[habit.id]?.contains(dateKey(now)) ?? false;
+          (data.completions[habit.id]?.contains(today) ?? false) ||
+          (data.skips[habit.id]?.contains(today) ?? false);
       for (var weekday = 1; weekday <= 7; weekday++) {
         if (!hasWeekday(habit.days, weekday)) continue;
         if (!identical(owner, _owner)) return;

@@ -125,4 +125,22 @@ void main() {
     expect(dateKey(s.weekDays.first), '2026-12-28');
     expect(dateKey(s.weekDays.last), '2027-01-03');
   });
+  test('a skipped day does not break the streak or lower the percentage', () {
+    final h = habit();
+    final s = HabitStatistics(
+      [h],
+      {
+        'test': {'2026-12-10', '2026-12-11', '2026-12-13'},
+      },
+      DateTime(2026, 12, 13),
+      skips: {
+        'test': {'2026-12-12'},
+      },
+    );
+    expect(s.streak(h), 3);
+    expect(s.longest(h), 3);
+    expect(s.completionOn(DateTime(2026, 12, 12)), isNull);
+    expect(s.weekCompletion, 3 / 6); // Monday to Sunday without Saturday.
+    expect(s.scheduledOn(DateTime(2026, 12, 12)), [h]); // Still listed.
+  });
 }
