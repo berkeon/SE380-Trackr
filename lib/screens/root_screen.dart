@@ -26,6 +26,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
   int _tab = 0;
   String _today = dateKey(DateTime.now());
 
+  /// Creates the shared store and starts the day check.
   @override
   void initState() {
     super.initState();
@@ -40,6 +41,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     _timer = Timer.periodic(const Duration(seconds: 30), (_) => _checkDay());
   }
 
+  /// Stops the timer and releases the store.
   @override
   void dispose() {
     _timer.cancel();
@@ -48,7 +50,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// If midnight passed while the app was open, show the new day.
+  /// Refreshes the data when the date changes.
   void _checkDay() {
     final now = dateKey(DateTime.now());
     if (now == _today) return;
@@ -56,7 +58,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     store.refreshDate();
   }
 
-  /// Runs when the user comes back to the app from another one.
+  /// Checks the date when the app becomes active.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
@@ -64,6 +66,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     store.refreshReminders();
   }
 
+  /// Shows the selected tab and any errors.
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: store,
@@ -126,6 +129,7 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
     ),
   );
 
+  /// Shows an error with a Retry button.
   Widget _errorBanner(String message, VoidCallback onRetry) => MaterialBanner(
     content: Text(message),
     actions: [TextButton(onPressed: onRetry, child: const Text('Retry'))],

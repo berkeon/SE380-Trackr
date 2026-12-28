@@ -21,12 +21,14 @@ class HabitDb implements HabitRepository {
         Error.throwWithStackTrace(error, stack);
       });
 
+  /// Opens the local database and checks its version.
   Future<Database> _open() async => openDatabase(
     databasePath ?? p.join(await getDatabasesPath(), 'habits.db'),
     version: 3,
     singleInstance: false,
     onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
     onCreate: (db, _) => _createTables(db),
+    // Built with AI help: upgrades older database versions.
     onUpgrade: (db, oldVersion, _) async {
       if (oldVersion < 2) {
         await _upgradeFromVersion1(db); // Creates the newest tables.
@@ -38,9 +40,7 @@ class HabitDb implements HabitRepository {
     },
   );
 
-  /// One row per habit, and one row per habit per day that was done
-  /// (skipped = 0) or skipped (skipped = 1). Deleting a habit also deletes its
-  /// days (ON DELETE CASCADE).
+  /// Creates the habit and daily history tables.
   Future<void> _createTables(Database db) async {
     await db.execute(
       'CREATE TABLE habits (id TEXT PRIMARY KEY, name TEXT NOT NULL, color INTEGER NOT NULL, days INTEGER NOT NULL, createdOn TEXT NOT NULL, reminderMinutes INTEGER, schedules TEXT NOT NULL)',
@@ -50,8 +50,7 @@ class HabitDb implements HabitRepository {
     );
   }
 
-  /// The first version of the app had number ids and no creation date. This
-  /// reads the old rows, creates the new tables and writes the rows back.
+  /// Built with AI help: moves old data to the new tables.
   Future<void> _upgradeFromVersion1(Database db) async {
     final habits = await db.query('habits');
     final completions = await db.query('completions');
@@ -81,7 +80,7 @@ class HabitDb implements HabitRepository {
     }
   }
 
-  /// Reads both tables in one transaction, so they always match each other.
+  /// Reads habits and daily history together.
   Future<HabitData> read() async {
     final db = await _database;
     return db.transaction((txn) async {
@@ -103,8 +102,7 @@ class HabitDb implements HabitRepository {
     });
   }
 
-  /// SQLite does not tell us about changes. So every write below adds an event
-  /// to [_changes], and each event makes us read the data again.
+  /// Sends data again after each local change.
   @override
   Stream<HabitData> watch() => Stream.multi((output) {
     Future<void> send() async {
@@ -120,6 +118,7 @@ class HabitDb implements HabitRepository {
     send();
   });
 
+  /// Adds a habit or updates its saved values.
   @override
   Future<void> save(Habit habit, {required bool creating}) async {
     final db = await _database;
@@ -138,6 +137,7 @@ class HabitDb implements HabitRepository {
     _changes.add(null);
   }
 
+  /// Deletes a habit and its daily history.
   @override
   Future<void> remove(String id) async {
     final db = await _database;
@@ -145,16 +145,17 @@ class HabitDb implements HabitRepository {
     _changes.add(null);
   }
 
+  /// Saves or removes a completion mark.
   @override
   Future<void> setDone(String id, String date, bool done) =>
       _setDay(id, date, on: done, skipped: 0);
 
+  /// Saves or removes a skipped day.
   @override
   Future<void> setSkipped(String id, String date, bool skipped) =>
       _setDay(id, date, on: skipped, skipped: 1);
 
-  /// Writes the row of that day, or deletes it when [on] is false. A day has
-  /// only one row, so done replaces skipped and the other way round.
+  /// Writes or removes the state of one day.
   Future<void> _setDay(
     String id,
     String date, {
@@ -178,6 +179,7 @@ class HabitDb implements HabitRepository {
     _changes.add(null);
   }
 
+  /// Closes the database and change stream.
   @override
   Future<void> dispose() async {
     await _changes.close();

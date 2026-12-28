@@ -1,3 +1,4 @@
+// Built with AI help: Firestore security rules.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {

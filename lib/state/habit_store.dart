@@ -34,20 +34,24 @@ class HabitStore extends ChangeNotifier {
 
   // ---- Reading ----
 
+  /// Returns a list that screens cannot change.
   List<Habit> get habits => List.unmodifiable(_data.habits);
   bool get pendingWrites => _data.pendingWrites;
   bool get fromCache => _data.fromCache;
+  /// Checks if this habit is being changed.
   bool isBusy(String id) => _busy.contains(id);
+  /// Checks if the habit was done on this day.
   bool isDone(String id, DateTime day) =>
       _data.completions[id]?.contains(dateKey(day)) ?? false;
+  /// Checks if the habit was skipped on this day.
   bool isSkipped(String id, DateTime day) =>
       _data.skips[id]?.contains(dateKey(day)) ?? false;
 
-  /// Streaks, percentages and daily counts for the current data.
+  /// Calculates statistics from the current data.
   HabitStatistics get stats =>
       HabitStatistics(habits, _data.completions, clock(), skips: _data.skips);
 
-  /// Starts listening to the repository. Also used by the Retry button.
+  /// Listens for stored data and later changes.
   Future<void> load() async {
     await _subscription?.cancel();
     if (_disposed) return;
@@ -57,6 +61,7 @@ class HabitStore extends ChangeNotifier {
     _subscription = repository.watch().listen(_onData, onError: _onError);
   }
 
+  /// Updates the data and refreshes the screens.
   void _onData(HabitData data) {
     if (_disposed) return;
     _data = data;
@@ -66,6 +71,7 @@ class HabitStore extends ChangeNotifier {
     refreshReminders();
   }
 
+  /// Shows a data loading error.
   void _onError(Object _) {
     if (_disposed) return;
     loading = false;
@@ -76,7 +82,7 @@ class HabitStore extends ChangeNotifier {
 
   // ---- Changing ----
 
-  /// Creates a new habit, or updates [existing] if it is given.
+  /// Checks the values, then adds or updates a habit.
   Future<void> save({
     Habit? existing,
     required String name,
@@ -116,10 +122,11 @@ class HabitStore extends ChangeNotifier {
     await repository.save(habit, creating: existing == null);
   }
 
+  /// Deletes the habit and its history.
   Future<void> remove(Habit habit) =>
       _runOnce(habit.id!, () => repository.remove(habit.id!));
 
-  /// Marks the habit as done on [day], or takes the mark back.
+  /// Marks a day as done or not done.
   Future<void> toggle(Habit habit, DateTime day) async {
     if (!_canChange(habit, day)) return;
     final id = habit.id!;
@@ -135,7 +142,7 @@ class HabitStore extends ChangeNotifier {
     });
   }
 
-  /// Skips the habit on [day] (ill, on holiday), or takes the skip back.
+  /// Skips a day or removes its skip.
   Future<void> toggleSkip(Habit habit, DateTime day) async {
     if (!_canChange(habit, day)) return;
     final id = habit.id!;
@@ -150,11 +157,11 @@ class HabitStore extends ChangeNotifier {
     });
   }
 
-  /// Coming days and days that are not scheduled cannot be changed.
+  /// Allows changes only on planned days up to today.
   bool _canChange(Habit habit, DateTime day) =>
       !dayOnly(day).isAfter(dayOnly(clock())) && habit.isScheduled(day);
 
-  /// Ignores a second tap on the same habit while the first is still running.
+  /// Blocks repeated actions on the same habit.
   Future<void> _runOnce(String id, Future<void> Function() action) async {
     if (!_busy.add(id)) return;
     _notify();
@@ -168,12 +175,13 @@ class HabitStore extends ChangeNotifier {
 
   // ---- Reminders and date ----
 
-  /// Called when a new day starts while the app is open.
+  /// Refreshes the screens for the new day.
   void refreshDate() {
     _notify();
     refreshReminders();
   }
 
+  /// Built with AI help: updates the phone reminders.
   Future<void> refreshReminders() async {
     final service = reminders;
     if (service == null || _disposed) return;
@@ -188,10 +196,12 @@ class HabitStore extends ChangeNotifier {
     _notify();
   }
 
+  /// Tells the screens that data has changed.
   void _notify() {
     if (!_disposed) notifyListeners();
   }
 
+  /// Stops updates and starts cleanup.
   @override
   void dispose() {
     _disposed = true;
@@ -199,6 +209,7 @@ class HabitStore extends ChangeNotifier {
     super.dispose();
   }
 
+  /// Closes the data listener and storage.
   Future<void> _close() async {
     await _subscription?.cancel();
     try {

@@ -1,3 +1,4 @@
+// Built with AI help: Firestore cloud sync.
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/habit.dart';

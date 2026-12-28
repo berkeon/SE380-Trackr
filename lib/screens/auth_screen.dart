@@ -1,3 +1,4 @@
+// Built with AI help: the sign-in and registration screen.
 import 'package:flutter/material.dart';
 import '../services/auth_service.dart';
 import '../widgets/messages.dart';

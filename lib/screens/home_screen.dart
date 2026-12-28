@@ -20,14 +20,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // ---- What the buttons do ----
 
+  /// Opens another screen.
   void _open(Widget screen) =>
       Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
 
+  /// Opens the form for a new habit.
   void _addHabit() => _open(AddHabitScreen(store: store));
+  /// Opens the form with this habit.
   void _editHabit(Habit habit) =>
       _open(AddHabitScreen(store: store, habit: habit));
+  /// Opens the calendar.
   void _openHeatmap() => _open(HeatmapScreen(store: store));
 
+  /// Marks today as done or not done.
   Future<void> _toggle(Habit habit) async {
     try {
       await store.toggle(habit, store.clock());
@@ -37,6 +42,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// Skips today or removes the skip.
   Future<void> _skip(Habit habit) async {
     try {
       await store.toggleSkip(habit, store.clock());
@@ -46,6 +52,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// Asks for confirmation, then deletes the habit.
   Future<void> _delete(Habit habit) async {
     final confirmed = await confirm(
       context,
@@ -64,6 +71,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // ---- What is on the screen ----
 
+  /// Shows progress, the heatmap, and the habit list.
   @override
   Widget build(BuildContext context) {
     final now = store.clock();
@@ -106,7 +114,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// "1 of 2 done today" with a progress bar.
+  /// Shows how many habits are done today.
   Widget _progressCard(DateTime now) {
     final total = store.stats.countedOn(now); // Without skipped habits.
     final done = store.stats.doneOn(now);
@@ -126,6 +134,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// Shows a message when the list is empty.
   Widget _emptyMessage() {
     final noHabits = store.habits.isEmpty;
     return Padding(
@@ -145,7 +154,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// One habit: check button, name, streak and the skip/edit/delete menu.
+  /// Shows one habit and its action buttons.
   Widget _habitCard(Habit habit, DateTime now) {
     final scheduled = habit.isScheduled(now);
     final done = store.isDone(habit.id!, now);

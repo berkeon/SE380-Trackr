@@ -6,23 +6,21 @@ import '../state/habit_store.dart';
 /// Number of heatmap shades: 0 = nothing done, 4 = everything done.
 const heatmapLevels = 5;
 
-/// Turns a completion ratio (0 to 1) into a shade. Any progress gets at least
-/// shade 1, and only a fully completed day gets the darkest one. Null means
-/// nothing was scheduled that day, which is not the same as doing nothing.
+/// Converts daily progress to a color level.
 int? heatmapLevel(double? completion) {
   if (completion == null) return null;
   if (completion == 0) return 0;
   return 1 + (completion * (heatmapLevels - 2)).floor();
 }
 
-/// Mixes the "empty" gray with the theme color: a higher level, more color.
+/// Gets a theme color for the progress level.
 Color heatmapColor(ColorScheme scheme, int? level) {
   final empty = scheme.surfaceContainerHighest;
   if (level == null) return empty.withAlpha(90);
   return Color.lerp(empty, scheme.primary, level / (heatmapLevels - 1))!;
 }
 
-/// "Less ▢▢▢▢▢ More" explanation of the shades.
+/// Explains the calendar colors from Less to More.
 class HeatmapLegend extends StatelessWidget {
   const HeatmapLegend({super.key});
 
@@ -52,8 +50,7 @@ class HeatmapLegend extends StatelessWidget {
   }
 }
 
-/// Small home-screen heatmap. Each column is a week (Monday on top) and the
-/// last column is the current week.
+/// Shows recent weeks on the home screen.
 class MiniHeatmap extends StatelessWidget {
   final HabitStore store;
   final VoidCallback onTap;
@@ -104,6 +101,7 @@ class MiniHeatmap extends StatelessWidget {
     ),
   );
 
+  /// Draws the visible weeks as day cells.
   Widget _weeks(BuildContext context, int count) {
     final stats = store.stats;
     final scheme = Theme.of(context).colorScheme;

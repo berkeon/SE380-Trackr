@@ -23,6 +23,7 @@ class _HeatmapScreenState extends State<HeatmapScreen> {
   /// The last day of the visible month (day 0 of the next month).
   DateTime get _monthEnd => DateTime(_month.year, _month.month + 1, 0);
 
+  /// Changes the month and selects a day in it.
   void _changeMonth(int step) {
     final today = dayOnly(store.clock());
     setState(() {
@@ -32,7 +33,7 @@ class _HeatmapScreenState extends State<HeatmapScreen> {
     });
   }
 
-  /// Marks the habit on the selected day, or takes the mark back.
+  /// Changes completion for the selected day.
   Future<void> _toggle(Habit habit) async {
     try {
       await store.toggle(habit, _selected);
@@ -42,7 +43,7 @@ class _HeatmapScreenState extends State<HeatmapScreen> {
     }
   }
 
-  /// Skips the habit on the selected day, or takes the skip back.
+  /// Changes the skip for the selected day.
   Future<void> _skip(Habit habit) async {
     try {
       await store.toggleSkip(habit, _selected);
@@ -52,6 +53,7 @@ class _HeatmapScreenState extends State<HeatmapScreen> {
     }
   }
 
+  /// Shows the calendar and selected day details.
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Activity')),
@@ -89,7 +91,7 @@ class _HeatmapScreenState extends State<HeatmapScreen> {
     ),
   );
 
-  /// "< December 2026 >". Stops at the first habit and at the current month.
+  /// Shows the month and navigation arrows.
   Widget _monthHeader() {
     final today = store.clock();
     final first = store.stats.firstDay;
@@ -118,7 +120,7 @@ class _HeatmapScreenState extends State<HeatmapScreen> {
     );
   }
 
-  /// One day of the calendar. Coming days are only a gray number.
+  /// Shows one day with its progress color.
   Widget _dayCell(DateTime day) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -170,7 +172,7 @@ class _HeatmapScreenState extends State<HeatmapScreen> {
     );
   }
 
-  /// The selected day and which of its habits were done.
+  /// Shows habits for the selected day.
   List<Widget> _details() {
     final stats = store.stats;
     final habits = stats.scheduledOn(_selected);
@@ -191,7 +193,7 @@ class _HeatmapScreenState extends State<HeatmapScreen> {
     ];
   }
 
-  /// Check button, name, and on the right the state with the skip button.
+  /// Shows one habit with done and skip buttons.
   Widget _habitRow(Habit habit) {
     final done = store.isDone(habit.id!, _selected);
     final skipped = store.isSkipped(habit.id!, _selected);

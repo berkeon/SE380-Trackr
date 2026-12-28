@@ -26,7 +26,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   // ---- What the buttons do ----
 
-  /// Runs an account action, then shows [success] or the error.
+  /// Built with AI help: runs an account action and shows the result.
   Future<void> _run(Future<void> Function() action, {String? success}) async {
     try {
       await action();
@@ -36,6 +36,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  /// Built with AI help: checks sync and confirms sign-out.
   Future<void> _signOut() async {
     if (store.pendingWrites) {
       showMessage(
@@ -54,6 +55,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (confirmed && mounted) await _run(auth.signOut);
   }
 
+  /// Saves the selected theme and shows any error.
   Future<void> _setTheme(ThemeMode? mode) async {
     if (mode == null) return;
     try {
@@ -66,6 +68,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   // ---- What is on the screen ----
 
+  /// Shows the profile and appearance settings.
   @override
   Widget build(BuildContext context) {
     final user = auth.user; // Null in guest mode.
@@ -123,6 +126,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  /// Built with AI help: shows guest and sign-in options.
   List<Widget> _guestSection() => [
     const Text(
       'Local habits are kept separately when you sign in. They remain available in local mode.',
@@ -141,6 +145,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
   ];
 
+  /// Built with AI help: shows the cloud sync status.
   Widget _syncStatus() => ListTile(
     leading: const Icon(Icons.cloud_outlined),
     title: Text(
@@ -155,7 +160,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     ),
   );
 
-  /// Only for accounts with a password; Google accounts do not need these.
+  /// Built with AI help: shows email account actions.
   List<Widget> _emailSection(User user) {
     final verified = user.emailVerified;
     final busy = auth.busy;
@@ -196,6 +201,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     ];
   }
 
+  /// Shows the System, Light, and Dark choices.
   Widget _themePicker() => DropdownButtonFormField<ThemeMode>(
     initialValue: widget.settings.mode,
     decoration: const InputDecoration(

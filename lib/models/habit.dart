@@ -1,22 +1,21 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 
-/// 13 December 2026 -> "2026-12-13". Days are stored in this form.
+/// Converts a date to YYYY-MM-DD text.
 String dateKey(DateTime d) =>
     '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-/// The same day without its clock time.
+/// Removes the time from a date.
 DateTime dayOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
-/// Moves by calendar days, so month ends and clock changes are handled.
+/// Moves a date by calendar days.
 DateTime addDays(DateTime d, int count) =>
     DateTime(d.year, d.month, d.day + count);
 
-/// The repeat days of a habit are kept in one number, one bit per weekday:
-/// Monday = 1, Tuesday = 2, Wednesday = 4 ... Sunday = 64. All days = 127.
+/// Built with AI help: stores seven weekdays in one number.
 const everyDay = 127;
 
-/// Is [weekday] (1 = Monday ... 7 = Sunday) switched on in [days]?
+/// Built with AI help: checks a weekday bit.
 bool hasWeekday(int days, int weekday) => days & (1 << (weekday - 1)) != 0;
 
 class Habit {
@@ -34,8 +33,7 @@ class Habit {
   final String? createdOn;
   final int? reminderMinutes; // Minutes after midnight, null = no reminder.
 
-  /// Start date -> repeat days from that date on. Thanks to this, changing the
-  /// repeat days today does not change the statistics of earlier days.
+  /// Built with AI help: keeps past weekday schedules.
   final Map<String, int> schedules;
 
   const Habit({
@@ -48,7 +46,7 @@ class Habit {
     this.schedules = const {},
   });
 
-  /// Random 32-character id, so two devices never create the same one.
+  /// Creates a random habit id.
   static String newId() {
     final random = Random.secure();
     return List.generate(
@@ -57,10 +55,10 @@ class Habit {
     ).join();
   }
 
+  /// Gets the habit color from the palette.
   Color get color => palette[colorIndex % palette.length];
 
-  /// The repeat days that were valid on [date]: the latest schedule that had
-  /// already started.
+  /// Built with AI help: finds the schedule used on this date.
   int daysOn(DateTime date) {
     final key = dateKey(date);
     final started = schedules.keys.where((d) => d.compareTo(key) <= 0).toList()
@@ -68,13 +66,14 @@ class Habit {
     return started.isEmpty ? days : schedules[started.last]!;
   }
 
+  /// Built with AI help: checks creation date and schedule history.
   bool isScheduled(DateTime date) {
     final existed =
         createdOn == null || dateKey(date).compareTo(createdOn!) >= 0;
     return existed && hasWeekday(daysOn(date), date.weekday);
   }
 
-  /// A copy with the new values. New repeat days are valid from today on.
+  /// Copies new values and keeps the same id.
   Habit edited({
     required String name,
     required int colorIndex,
@@ -88,9 +87,11 @@ class Habit {
     days: days,
     createdOn: createdOn,
     reminderMinutes: reminderMinutes,
+    // Built with AI help: keeps earlier schedules when weekdays change.
     schedules: {...schedules, if (days != this.days) dateKey(now): days},
   );
 
+  /// Converts a habit to values for storage.
   Map<String, Object?> toMap() => {
     'id': id,
     'name': name,
@@ -101,6 +102,7 @@ class Habit {
     'schedules': schedules,
   };
 
+  /// Creates a habit from stored values.
   factory Habit.fromMap(Map<String, dynamic> map) => Habit(
     id: map['id'].toString(),
     name: map['name'] as String,

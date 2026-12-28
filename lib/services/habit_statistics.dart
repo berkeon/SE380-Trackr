@@ -17,28 +17,30 @@ class HabitStatistics {
 
   // ---- One day ----
 
+  /// Checks if the habit was completed on this day.
   bool isDone(Habit h, DateTime day) =>
       completions[h.id]?.contains(dateKey(day)) ?? false;
 
+  /// Checks if the user skipped this day.
   bool isSkipped(Habit h, DateTime day) =>
       skips[h.id]?.contains(dateKey(day)) ?? false;
 
-  /// Does this day count for the habit? A skipped day is like a free day: it
-  /// does not break the streak and does not lower any percentage.
+  /// Counts planned days that were not skipped.
   bool counts(Habit h, DateTime day) =>
       h.isScheduled(day) && !isSkipped(h, day);
 
-  /// The habits to show on that day, with the skipped ones.
+  /// Returns habits planned for this day.
   List<Habit> scheduledOn(DateTime day) =>
       habits.where((h) => h.isScheduled(day)).toList();
 
+  /// Counts the habits included in daily progress.
   int countedOn(DateTime day) => habits.where((h) => counts(h, day)).length;
 
+  /// Counts completed habits planned for this day.
   int doneOn(DateTime day) =>
       scheduledOn(day).where((h) => isDone(h, day)).length;
 
-  /// Share of that day's habits that were done, from 0 to 1. Null when no
-  /// habit counts on that day.
+  /// Returns daily progress, or null when nothing counts.
   double? completionOn(DateTime day) {
     final total = countedOn(day);
     return total == 0 ? null : doneOn(day) / total;
@@ -46,13 +48,13 @@ class HabitStatistics {
 
   // ---- This week ----
 
-  /// Monday to Sunday of the current week.
+  /// Returns Monday to Sunday of this week.
   List<DateTime> get weekDays {
     final monday = addDays(today, 1 - today.weekday);
     return List.generate(7, (i) => addDays(monday, i));
   }
 
-  /// Done / counted from Monday until today. Coming days do not count.
+  /// Divides completed by counted habits from Monday to today.
   double get weekCompletion {
     var total = 0;
     var done = 0;
@@ -65,7 +67,7 @@ class HabitStatistics {
 
   // ---- Streaks ----
 
-  /// The first day this habit was done, or null if it was never done.
+  /// Finds the first completion on or before today.
   DateTime? _firstDone(Habit h) {
     final dates = [
       for (final date in completions[h.id] ?? <String>{})
@@ -74,7 +76,7 @@ class HabitStatistics {
     return dates.isEmpty ? null : DateTime.parse(dates.first);
   }
 
-  /// Current streak: walks back from today and stops at the first missed day.
+  /// Counts the current streak; unfinished today does not break it.
   int streak(Habit h) {
     final first = _firstDone(h);
     if (first == null) return 0;
@@ -90,7 +92,7 @@ class HabitStatistics {
     return count;
   }
 
-  /// Longest streak: walks forward and starts again from 0 at a missed day.
+  /// Finds the longest streak in the habit history.
   int longest(Habit h) {
     final first = _firstDone(h);
     if (first == null) return 0;
@@ -104,11 +106,12 @@ class HabitStatistics {
     return best;
   }
 
+  /// Returns the highest streak across all habits.
   int get bestStreak => habits.map(longest).fold(0, max);
 
   // ---- Calendar ----
 
-  /// Earliest day with a habit or a completion; today when there is no data.
+  /// Finds the earliest habit or completion date.
   DateTime get firstDay {
     final dates = [
       dateKey(today),

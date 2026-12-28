@@ -6,6 +6,7 @@ import 'services/auth_service.dart';
 import 'services/reminder_service.dart';
 import 'state/app_settings.dart';
 
+/// Loads settings and starts the app.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = AppSettings(await SharedPreferences.getInstance());
@@ -19,7 +20,7 @@ Future<void> main() async {
   runApp(HabitApp(auth: auth, settings: settings));
 }
 
-/// Chooses the theme and the first screen: sign-in or the app itself.
+/// Shows the theme and the first screen.
 class HabitApp extends StatelessWidget {
   final AuthService auth;
   final AppSettings settings;

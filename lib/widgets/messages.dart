@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
-/// Short message at the bottom of the screen.
+/// Shows a short message at the bottom.
 void showMessage(BuildContext context, String text) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
-/// Asks a Cancel / [action] question. True only if the user chose [action].
+/// Asks for confirmation and returns the answer.
 Future<bool> confirm(
   BuildContext context, {
   required String title,

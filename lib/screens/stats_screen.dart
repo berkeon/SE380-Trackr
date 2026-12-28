@@ -2,8 +2,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import '../state/habit_store.dart';
 
-/// Second tab: best streak, this week's percentage, a bar chart and streaks.
-/// The numbers come from HabitStatistics; this file only draws them.
+/// Shows weekly progress and habit streaks.
 class StatsScreen extends StatelessWidget {
   final HabitStore store;
   const StatsScreen({super.key, required this.store});
@@ -77,7 +76,7 @@ class StatsScreen extends StatelessWidget {
   }
 }
 
-/// One day of the chart. The best day is 100 pixels high.
+/// Shows one day as a chart bar.
 class _DayBar extends StatelessWidget {
   final String letter;
   final int count;
@@ -115,6 +114,7 @@ class _DayBar extends StatelessWidget {
   }
 }
 
+/// Shows a statistic title and value.
 class _StatCard extends StatelessWidget {
   final String label;
   final String value;

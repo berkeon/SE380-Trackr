@@ -22,13 +22,14 @@ class _AddHabitScreenState extends State<AddHabitScreen> {
   bool _saving = false;
   bool _askingPermission = false;
 
-  /// Fills the form: with the habit's values, or with the defaults.
+  /// Fills the form with saved values or defaults.
   @override
   void initState() {
     super.initState();
     final habit = widget.habit;
     _name.text = habit?.name ?? '';
     _color = habit?.colorIndex ?? 0;
+    // Built with AI help: reads weekdays from their stored number.
     _weekdays = {
       for (var weekday = 1; weekday <= 7; weekday++)
         if (hasWeekday(habit?.days ?? everyDay, weekday)) weekday,
@@ -39,6 +40,7 @@ class _AddHabitScreenState extends State<AddHabitScreen> {
     }
   }
 
+  /// Releases the name field controller.
   @override
   void dispose() {
     _name.dispose();
@@ -47,12 +49,13 @@ class _AddHabitScreenState extends State<AddHabitScreen> {
 
   // ---- What the buttons do ----
 
+  /// Built with AI help: picks a reminder time.
   Future<void> _pickTime(TimeOfDay initial) async {
     final time = await showTimePicker(context: context, initialTime: initial);
     if (mounted && time != null) setState(() => _time = time);
   }
 
-  /// Switching the reminder on asks for permission first, then for the time.
+  /// Built with AI help: asks for notification permission.
   Future<void> _switchReminder(bool on) async {
     if (!on) {
       setState(() => _time = null);
@@ -79,6 +82,7 @@ class _AddHabitScreenState extends State<AddHabitScreen> {
     }
   }
 
+  /// Checks the form and saves the habit.
   Future<void> _save() async {
     if (_saving || !_formKey.currentState!.validate()) return;
     if (_weekdays.isEmpty) {
@@ -92,7 +96,7 @@ class _AddHabitScreenState extends State<AddHabitScreen> {
         existing: widget.habit,
         name: _name.text,
         colorIndex: _color,
-        // Turns the chosen weekdays into one number, see hasWeekday.
+        // Built with AI help: stores the chosen weekdays in one number.
         days: _weekdays.fold(0, (days, w) => days | (1 << (w - 1))),
         reminderMinutes: time == null ? null : time.hour * 60 + time.minute,
       );
@@ -107,6 +111,7 @@ class _AddHabitScreenState extends State<AddHabitScreen> {
 
   // ---- What is on the screen ----
 
+  /// Shows the add or edit form.
   @override
   Widget build(BuildContext context) {
     final editing = widget.habit != null;
@@ -149,6 +154,7 @@ class _AddHabitScreenState extends State<AddHabitScreen> {
     );
   }
 
+  /// Shows the name field and checks for empty text.
   Widget _nameField() => TextFormField(
     controller: _name,
     maxLength: 100,
@@ -162,6 +168,7 @@ class _AddHabitScreenState extends State<AddHabitScreen> {
         text == null || text.trim().isEmpty ? 'Enter a name' : null,
   );
 
+  /// Shows the weekday buttons.
   Widget _dayPicker() => Wrap(
     spacing: 8,
     children: [
@@ -176,6 +183,7 @@ class _AddHabitScreenState extends State<AddHabitScreen> {
     ],
   );
 
+  /// Shows the available habit colors.
   Widget _colorPicker() => Wrap(
     spacing: 8,
     children: [
@@ -196,7 +204,7 @@ class _AddHabitScreenState extends State<AddHabitScreen> {
     ],
   );
 
-  /// The switch, and under it the chosen time if the reminder is on.
+  /// Built with AI help: shows the reminder controls.
   List<Widget> _reminderPicker() {
     final time = _time;
     return [
