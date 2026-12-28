@@ -86,7 +86,7 @@ class HabitStatistics {
       if (isDone(h, day)) {
         count++;
       } else if (day != today) {
-        break; // Today is not over yet, so only earlier days break it.
+        break; // Today is not over yet so only earlier days break it.
       }
     }
     return count;

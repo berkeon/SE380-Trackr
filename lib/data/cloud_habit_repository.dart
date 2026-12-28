@@ -93,6 +93,13 @@ class CloudHabitRepository implements HabitRepository {
   Future<void> remove(String id) async =>
       _sendInBackground(_habits.doc(id).delete());
 
+  /// Built with AI help: waits for a requested presentation deletion.
+  Future<void> removeForPresentation(String id) => _habits.doc(id).delete();
+
+  /// Built with AI help: confirms each presentation history change online.
+  Future<void> completeForPresentation(String id, String date) =>
+      _habits.doc(id).update({'completions.$date': true, 'completionOn': date});
+
   @override
   Future<void> setDone(String id, String date, bool done) async =>
       _setDay(id, date, done ? true : FieldValue.delete());

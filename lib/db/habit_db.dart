@@ -3,13 +3,21 @@ import 'dart:convert';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import '../data/habit_repository.dart';
+import '../data/demo_data.dart';
+import '../data/presentation_cleanup.dart';
 import '../models/habit.dart';
 import '../models/habit_data.dart';
 
 /// Stores the habits on the phone with SQLite.
 class HabitDb implements HabitRepository {
   final String? databasePath; // Only tests choose their own path.
-  HabitDb({this.databasePath});
+  final String databaseName;
+  final bool seedDemoData;
+  HabitDb({
+    this.databasePath,
+    this.databaseName = 'habits.db',
+    this.seedDemoData = false,
+  });
 
   Future<Database>? _opening;
   final _changes = StreamController<void>.broadcast();
@@ -22,23 +30,128 @@ class HabitDb implements HabitRepository {
       });
 
   /// Opens the local database and checks its version.
-  Future<Database> _open() async => openDatabase(
-    databasePath ?? p.join(await getDatabasesPath(), 'habits.db'),
-    version: 3,
-    singleInstance: false,
-    onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
-    onCreate: (db, _) => _createTables(db),
-    // Built with AI help: upgrades older database versions.
-    onUpgrade: (db, oldVersion, _) async {
-      if (oldVersion < 2) {
-        await _upgradeFromVersion1(db); // Creates the newest tables.
-      } else {
-        await db.execute(
-          'ALTER TABLE completions ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0',
-        );
+  Future<Database> _open() async {
+    final db = await openDatabase(
+      databasePath ?? p.join(await getDatabasesPath(), databaseName),
+      version: 3,
+      singleInstance: false,
+      onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+      onCreate: (db, _) => _createTables(db),
+      // Built with AI help: upgrades older database versions.
+      onUpgrade: (db, oldVersion, _) async {
+        if (oldVersion < 2) {
+          await _upgradeFromVersion1(db); // Creates the newest tables.
+        } else {
+          await db.execute(
+            'ALTER TABLE completions ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0',
+          );
+        }
+      },
+    );
+    try {
+      if (seedDemoData) {
+        await _addDemoData(db);
+        await _preparePresentation(db);
       }
-    },
-  );
+      return db;
+    } catch (_) {
+      await db.close();
+      rethrow;
+    }
+  }
+
+  /// Adds demo habits once without changing existing habits.
+  Future<void> _addDemoData(Database db) => db.transaction((txn) async {
+    await txn.execute(
+      'CREATE TABLE IF NOT EXISTS app_metadata (key TEXT PRIMARY KEY)',
+    );
+    final loaded = await txn.query(
+      'app_metadata',
+      where: 'key = ?',
+      whereArgs: ['demo-v1'],
+    );
+    if (loaded.isNotEmpty) return;
+    final demo = createDemoData(DateTime.now());
+    for (final habit in demo.habits) {
+      final existing = await txn.query(
+        'habits',
+        columns: ['id'],
+        where: 'id = ?',
+        whereArgs: [habit.id],
+      );
+      if (existing.isNotEmpty) continue;
+      await txn.insert('habits', {
+        ...habit.toMap(),
+        'schedules': jsonEncode(habit.schedules),
+      });
+      for (final date in demo.completions[habit.id] ?? <String>{}) {
+        await txn.insert('completions', {
+          'habit_id': habit.id,
+          'date': date,
+          'skipped': 0,
+        });
+      }
+      for (final date in demo.skips[habit.id] ?? <String>{}) {
+        await txn.insert('completions', {
+          'habit_id': habit.id,
+          'date': date,
+          'skipped': 1,
+        });
+      }
+    }
+    await txn.insert('app_metadata', {'key': 'demo-v1'});
+  });
+
+  /// Removes duplicate samples and extends their streak history once.
+  Future<void> _preparePresentation(Database db) => db.transaction((txn) async {
+    final done = await txn.query(
+      'app_metadata',
+      where: 'key = ?',
+      whereArgs: ['presentation-local-v2'],
+    );
+    if (done.isNotEmpty) return;
+    final habits = [
+      for (final row in await txn.query('habits'))
+        Habit.fromMap({
+          ...row,
+          'schedules': jsonDecode(row['schedules'] as String),
+        }),
+    ];
+    final removed = presentationDuplicates(habits).map((h) => h.id).toSet();
+    for (final id in removed) {
+      await txn.delete('habits', where: 'id = ?', whereArgs: [id]);
+    }
+    final now = DateTime.now();
+    for (final habit in habits.where((h) => !removed.contains(h.id))) {
+      for (final date in presentationCompletionDates(habit, now)) {
+        await txn.insert('completions', {
+          'habit_id': habit.id,
+          'date': date,
+          'skipped': 0,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+    }
+    await txn.insert('app_metadata', {'key': 'presentation-local-v2'});
+  });
+
+  /// Checks whether the account presentation cleanup already ran.
+  Future<bool> presentationAccountReady() async {
+    final db = await _database;
+    final rows = await db.query(
+      'app_metadata',
+      where: 'key = ?',
+      whereArgs: ['presentation-account-v2'],
+    );
+    return rows.isNotEmpty;
+  }
+
+  /// Remembers a successful cleanup so later edits stay untouched.
+  Future<void> finishPresentationAccount() async {
+    final db = await _database;
+    await db.insert('app_metadata', {
+      'key': 'presentation-account-v2',
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+  }
 
   /// Creates the habit and daily history tables.
   Future<void> _createTables(Database db) async {

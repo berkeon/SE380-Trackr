@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import '../data/cloud_habit_repository.dart';
+import '../data/demo_habit_repository.dart';
 import '../db/habit_db.dart';
 import '../models/habit.dart';
 import '../services/auth_service.dart';
@@ -30,10 +30,12 @@ class _RootScreenState extends State<RootScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    // Signed in: Firestore. Guest: SQLite on the phone.
+    // Signed in: account data plus local samples. Guest: local data.
     final uid = widget.auth.user?.uid;
     store = HabitStore(
-      repository: uid == null ? HabitDb() : CloudHabitRepository(uid),
+      repository: uid == null
+          ? HabitDb(seedDemoData: true)
+          : DemoHabitRepository.forAccount(uid),
       reminders: ReminderService.instance,
     );
     store.load();
